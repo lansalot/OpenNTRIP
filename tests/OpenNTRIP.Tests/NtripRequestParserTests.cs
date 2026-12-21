@@ -1,0 +1,90 @@
+using System.Text;
+using OpenNTRIP.Core.Ntrip;
+
+namespace OpenNTRIP.Tests;
+
+public class NtripRequestParserTests
+{
+    [Fact]
+    public async Task Reads_v2_rover_request_and_preserves_leftover_bytes()
+    {
+        var raw = Encoding.ASCII.GetBytes(
+            "GET /BASE1 HTTP/1.1\r\n" +
+            "Host: caster.example.com:2101\r\n" +
+            "Ntrip-Version: Ntrip/2.0\r\n" +
+            "User-Agent: NTRIP test/1.0\r\n" +
+            "Authorization: Basic dXNlcjpzZWNyZXQ=\r\n\r\n" +
+            "PAYLOAD");
+        using var stream = new MemoryStream(raw);
+
+        var result = await NtripRequestParser.ReadAsync(stream);
+
+        Assert.NotNull(result);
+        Assert.Equal("GET", result.Request.Method);
+        Assert.Equal("BASE1", result.Request.MountPoint);
+        Assert.Equal(NtripVersion.V2, result.Request.Version);
+        Assert.False(result.Request.IsBasePush);
+        Assert.False(result.Request.IsSourcetableRequest);
+        Assert.Equal("PAYLOAD", Encoding.ASCII.GetString(result.Leftover));
+        Assert.True(NtripRequestParser.TryGetBasicPassword(result.Request, out var password));
+        Assert.Equal("secret", password);
+    }
+
+    [Fact]
+    public async Task Treats_http_1_1_without_ntrip_version_header_as_v1()
+    {
+        var raw = Encoding.ASCII.GetBytes("GET /MOUNT HTTP/1.0\r\nUser-Agent: NTRIP old\r\n\r\n");
+        using var stream = new MemoryStream(raw);
+
+        var result = await NtripRequestParser.ReadAsync(stream);
+
+        Assert.NotNull(result);
+        Assert.Equal(NtripVersion.V1, result.Request.Version);
+        Assert.Empty(result.Leftover);
+    }
+
+    [Fact]
+    public async Task Root_path_is_a_sourcetable_request_and_post_is_a_base_push()
+    {
+        using var sourcetableStream = new MemoryStream(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nNtrip-Version: Ntrip/2.0\r\n\r\n"));
+        var sourcetable = await NtripRequestParser.ReadAsync(sourcetableStream);
+        Assert.NotNull(sourcetable);
+        Assert.True(sourcetable.Request.IsSourcetableRequest);
+        Assert.Equal("", sourcetable.Request.MountPoint);
+
+        using var pushStream = new MemoryStream(Encoding.ASCII.GetBytes("POST /BASE1 HTTP/1.1\r\nNtrip-Version: Ntrip/2.0\r\n\r\n"));
+        var push = await NtripRequestParser.ReadAsync(pushStream);
+        Assert.NotNull(push);
+        Assert.True(push.Request.IsBasePush);
+        Assert.Equal("BASE1", push.Request.MountPoint);
+    }
+
+    [Fact]
+    public async Task Strips_query_string_and_rejects_non_ntrip_methods()
+    {
+        using var queryStream = new MemoryStream(Encoding.ASCII.GetBytes("GET /BASE1?x=1 HTTP/1.1\r\n\r\n"));
+        var query = await NtripRequestParser.ReadAsync(queryStream);
+        Assert.NotNull(query);
+        Assert.Equal("BASE1", query.Request.MountPoint);
+
+        using var deleteStream = new MemoryStream(Encoding.ASCII.GetBytes("DELETE /BASE1 HTTP/1.1\r\n\r\n"));
+        Assert.Null(await NtripRequestParser.ReadAsync(deleteStream));
+    }
+
+    [Fact]
+    public async Task Rejects_oversized_header_blocks()
+    {
+        var header = "GET /BASE1 HTTP/1.1\r\nX-Pad: " + new string('a', NtripRequestParser.MaxHeaderBytes) + "\r\n\r\n";
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes(header));
+
+        Assert.Null(await NtripRequestParser.ReadAsync(stream));
+    }
+
+    [Fact]
+    public async Task Returns_null_when_connection_closes_before_headers_complete()
+    {
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes("GET /BASE1 HTTP/1.1\r\nHost: x"));
+
+        Assert.Null(await NtripRequestParser.ReadAsync(stream));
+    }
+}

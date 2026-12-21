@@ -1,0 +1,95 @@
+@page "/map"
+@implements IDisposable
+@using OpenNTRIP.Web.Services
+@inject CasterRegistry Registry
+@inject IJSRuntime JS
+
+<PageTitle>Map</PageTitle>
+
+<h1>Connected bases and rovers</h1>
+
+<div id="caster-map" style="height: 480px; border-radius: 8px; border: 1px solid #ddd;"></div>
+
+<table>
+    <thead>
+        <tr>
+            <th>Role</th>
+            <th>Mount point</th>
+            <th>Remote</th>
+            <th>Position</th>
+            <th>Connected since (UTC)</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var session in _sessions)
+        {
+            <tr>
+                <td>@session.Role</td>
+                <td>@session.MountPoint</td>
+                <td>@session.RemoteAddress</td>
+                <td>
+                    @(session.Position is { } position
+                        ? $"{position.Latitude:0.00000}, {position.Longitude:0.00000}"
+                        : "unknown")
+                </td>
+                <td>@session.ConnectedAt.UtcDateTime.ToString("HH:mm:ss")</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    private CasterSession[] _sessions = [];
+    private bool _mapReady;
+
+    protected override void OnInitialized()
+    {
+        Registry.Changed += OnRegistryChanged;
+        _sessions = [.. Registry.Snapshot()];
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        await JS.InvokeVoidAsync("casterMap.init", "caster-map");
+        _mapReady = true;
+        await PushMarkersAsync();
+    }
+
+    private void OnRegistryChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            _sessions = [.. Registry.Snapshot()];
+            if (_mapReady)
+            {
+                await PushMarkersAsync();
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private async Task PushMarkersAsync()
+    {
+        var markers = _sessions
+            .Where(s => s.Position is not null)
+            .Select(s => (object)new
+            {
+                role = s.Role.ToString(),
+                mountPoint = s.MountPoint,
+                latitude = s.Position!.Value.Latitude,
+                longitude = s.Position!.Value.Longitude,
+                label = $"{s.Role} · {s.MountPoint} · {s.RemoteAddress}",
+            })
+            .ToArray();
+
+        await JS.InvokeVoidAsync("casterMap.render", markers);
+    }
+
+    public void Dispose() => Registry.Changed -= OnRegistryChanged;
+}

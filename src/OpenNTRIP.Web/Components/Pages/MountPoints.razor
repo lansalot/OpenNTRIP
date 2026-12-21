@@ -1,0 +1,160 @@
+@page "/mountpoints"
+@using Microsoft.EntityFrameworkCore
+@using OpenNTRIP.Web.Data
+@using OpenNTRIP.Web.Services
+@inject IDbContextFactory<CasterDbContext> DbFactory
+
+<PageTitle>Mount points</PageTitle>
+
+<h1>Mount points</h1>
+
+@if (_message is not null)
+{
+    <p><strong>@_message</strong></p>
+}
+
+<table>
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Mode</th>
+            <th>Coordinates</th>
+            <th>Password</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var mountPoint in _mountPoints)
+        {
+            <tr>
+                <td>@mountPoint.Name</td>
+                <td>@(mountPoint.SelectNearestBase ? "Virtual (nearest base)" : "Base push")</td>
+                <td>
+                    @(mountPoint.Latitude is { } latitude && mountPoint.Longitude is { } longitude
+                        ? $"{latitude:0.0000}, {longitude:0.0000}"
+                        : "not set")
+                </td>
+                <td>@(mountPoint.PasswordHash is null ? "global default" : "own password")</td>
+                <td>
+                    <button @onclick="() => DeleteAsync(mountPoint.Id)">Delete</button>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+<h2>Register a mount point</h2>
+
+<div>
+    <label>
+        Name
+        <input @bind="_newName" placeholder="BASE1" />
+    </label>
+    <label>
+        Password (blank = global default)
+        <input type="password" @bind="_newPassword" />
+    </label>
+    <label>
+        Latitude
+        <input type="number" step="any" @bind="_newLatitude" />
+    </label>
+    <label>
+        Longitude
+        <input type="number" step="any" @bind="_newLongitude" />
+    </label>
+    <label>
+        <input type="checkbox" @bind="_newNearest" />
+        Virtual mount point (route rovers to the nearest connected base using their GGA)
+    </label>
+    <button @onclick="AddAsync">Register</button>
+</div>
+
+<h2>Global default password</h2>
+
+<p>Mount points registered without their own password accept this password.</p>
+
+<div>
+    <label>
+        New default password
+        <input type="password" @bind="_defaultPassword" />
+    </label>
+    <button @onclick="SaveDefaultPasswordAsync">Save</button>
+</div>
+
+@code {
+    private List<MountPoint> _mountPoints = [];
+    private string _newName = "";
+    private string _newPassword = "";
+    private double? _newLatitude;
+    private double? _newLongitude;
+    private bool _newNearest;
+    private string _defaultPassword = "";
+    private string? _message;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _mountPoints = await db.MountPoints.AsNoTracking().OrderBy(m => m.Name).ToListAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        var name = _newName.Trim().Trim('/');
+        if (name.Length == 0)
+        {
+            _message = "Name is required.";
+            return;
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (await db.MountPoints.AnyAsync(m => m.Name == name))
+        {
+            _message = $"Mount point '{name}' already exists.";
+            return;
+        }
+
+        db.MountPoints.Add(new MountPoint
+        {
+            Name = name,
+            PasswordHash = string.IsNullOrEmpty(_newPassword) ? null : MountPointPasswords.Hash(_newPassword),
+            Latitude = _newLatitude,
+            Longitude = _newLongitude,
+            SelectNearestBase = _newNearest,
+        });
+        await db.SaveChangesAsync();
+
+        _message = $"Registered '{name}'.";
+        _newName = "";
+        _newPassword = "";
+        _newLatitude = null;
+        _newLongitude = null;
+        _newNearest = false;
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.MountPoints.Where(m => m.Id == id).ExecuteDeleteAsync();
+        _message = "Deleted.";
+        await LoadAsync();
+    }
+
+    private async Task SaveDefaultPasswordAsync()
+    {
+        if (string.IsNullOrEmpty(_defaultPassword))
+        {
+            _message = "Enter a password first.";
+            return;
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var settings = await db.Settings.SingleAsync(s => s.Id == CasterSettings.SingletonId);
+        settings.DefaultPasswordHash = MountPointPasswords.Hash(_defaultPassword);
+        await db.SaveChangesAsync();
+        _defaultPassword = "";
+        _message = "Global default password updated.";
+    }
+}
