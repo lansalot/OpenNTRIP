@@ -36,3 +36,34 @@ h1:focus {
 .form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
     text-align: start;
 }
+.diag-table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.9rem;
+}
+
+.diag-table th,
+.diag-table td {
+    border: 1px solid #ddd;
+    padding: 0.35rem 0.5rem;
+    vertical-align: top;
+    text-align: left;
+}
+
+.diag-table pre {
+    white-space: pre-wrap;
+    margin: 0;
+    max-width: 40rem;
+}
+
+.sev-error td {
+    background: #fff1f1;
+}
+
+.sev-warning td {
+    background: #fff8e6;
+}
+
+.sev-success td {
+    background: #f0fbf3;
+}

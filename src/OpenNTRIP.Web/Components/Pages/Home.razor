@@ -1,7 +1,97 @@
 ﻿@page "/"
+@implements IDisposable
+@using OpenNTRIP.Web.Services
+@inject DiagnosticLog Diagnostics
+@inject IConfiguration Configuration
 
-<PageTitle>Home</PageTitle>
+<PageTitle>OpenNTRIP</PageTitle>
 
-<h1>Hello, world!</h1>
+<h1>OpenNTRIP caster</h1>
 
-Welcome to your new app.
+<p>Caster TCP port: @_port. Management pages: <a href="/mountpoints">Mount points</a> · <a href="/map">Map</a>.</p>
+
+<h2>Connection diagnostics</h2>
+
+<div style="display:flex; align-items:center; gap:1rem; flex-wrap:wrap;">
+    <button @onclick="Clear">Clear log</button>
+    <span>@_entries.Count @(_entries.Count == 1 ? "entry" : "entries"), newest first, last @DiagnosticLog.Capacity kept</span>
+</div>
+
+<p>
+    <strong>This log contains NTRIP passwords received in Basic auth, in plain text.</strong>
+    It is held in memory only and cleared when the caster restarts. Do not share screenshots of this page.
+</p>
+
+@if (_entries.Count == 0)
+{
+    <p>No NTRIP connection activity yet. If a base cannot connect, check that it reaches TCP port @_port (plain NTRIP, not TLS) and that any firewall forwards it.</p>
+}
+else
+{
+    <table class="diag-table">
+        <thead>
+            <tr>
+                <th>Time (UTC)</th>
+                <th>Remote</th>
+                <th>Event</th>
+                <th>Outcome</th>
+                <th>Message</th>
+                <th>Username</th>
+                <th>Password</th>
+                <th>Raw request</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var entry in _entries)
+            {
+                <tr class="sev-@entry.Severity.ToString().ToLowerInvariant()">
+                    <td>@entry.Timestamp.UtcDateTime.ToString("HH:mm:ss")</td>
+                    <td>@entry.RemoteAddress</td>
+                    <td>@entry.Event</td>
+                    <td>@entry.Severity</td>
+                    <td>@entry.Message</td>
+                    <td>@(entry.Username ?? "")</td>
+                    <td>@(entry.Password ?? "")</td>
+                    <td>
+                        @if (entry.RawRequest is not null)
+                        {
+                            <details>
+                                <summary>Show</summary>
+                                <pre>@entry.RawRequest</pre>
+                            </details>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private IReadOnlyList<DiagnosticEntry> _entries = [];
+    private int _port;
+
+    protected override void OnInitialized()
+    {
+        Diagnostics.Changed += OnDiagnosticsChanged;
+        _entries = Diagnostics.Snapshot();
+        _port = Configuration.GetValue("Ntrip:Port", 2101);
+    }
+
+    private void OnDiagnosticsChanged()
+    {
+        _ = InvokeAsync(() =>
+        {
+            _entries = Diagnostics.Snapshot();
+            StateHasChanged();
+        });
+    }
+
+    private void Clear()
+    {
+        Diagnostics.Clear();
+        _entries = Diagnostics.Snapshot();
+    }
+
+    public void Dispose() => Diagnostics.Changed -= OnDiagnosticsChanged;
+}

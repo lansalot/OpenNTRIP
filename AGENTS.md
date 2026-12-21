@@ -16,7 +16,8 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 - `src/OpenNTRIP.Core` — protocol logic, no ASP.NET/EF references: `Ntrip/NtripRequestParser`, `Ntrip/NtripResponseWriter`, `Ntrip/Sourcetable`, `Ntrip/GgaParser`, `Casting/NearestBaseSelector`. Put protocol rules here and cover them with unit tests.
 - `src/OpenNTRIP.Web/Program.cs` — composition root: Blazor Server, EF Core SQLite, Kestrel 443 (LettuceEncrypt) + 80 (ACME), `NtripCasterService` hosted service.
 - `src/OpenNTRIP.Web/Services/NtripCasterService.cs` — `BackgroundService` owning the raw `TcpListener` on 2101 and all NTRIP connection handling.
-- `src/OpenNTRIP.Web/Services/MountPointAuthenticator.cs` + `MountPointPasswords.cs` — mount point lookup, password hashing/verification.
+- `src/OpenNTRIP.Web/Services/MountPointAuthenticator.cs` + `MountPointPasswords.cs` — mount point lookup, password hashing/verification. Auth failures return an operator-facing `Message` naming the received password and which password source was checked.
+- `src/OpenNTRIP.Web/Services/DiagnosticLog.cs` — bounded in-memory ring buffer (500 entries) of NTRIP connection events, rendered on the Home page (`/`, panel "Connection diagnostics"). Entries carry failure reasons, the received Basic username/password in plain text, and the raw request header block. Keep them in memory only: never pass passwords to `ILogger`, disk, or the NTRIP wire.
 - `src/OpenNTRIP.Web/Services/CasterRegistry.cs` — in-memory live sessions for the map; nothing here is persisted.
 - `src/OpenNTRIP.Web/Data/` — `CasterDbContext`, `MountPoint`, `CasterSettings` (single row, `Id = 1`), `Migrations/`.
 - `src/OpenNTRIP.Web/Components/Pages/MountPoints.razor` (`/mountpoints`) and `Map.razor` (`/map`); Leaflet is loaded from unpkg CDN in `App.razor` and driven by `wwwroot/js/casterMap.js`.
@@ -33,7 +34,8 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 - Base payloads are relayed as raw bytes without de-chunking, so chunk framing sent by a v2 base is forwarded as data.
 - Sourcetable has `STR` lines only (no `CAS`/`NET` records), ends with `ENDSOURCETABLE`, lists every registered mount point whether connected or not, and `Sourcetable.FormatRecord` strips `;` and newlines from field values.
 - Map positions: bases use configured lat/lon; rovers appear only after their GGA is parsed (virtual mount points). The map is admin UI only and must never leak into NTRIP responses or the sourcetable.
-- `CasterRegistry.Changed` fires on TCP threads. Blazor subscribers must marshal with `InvokeAsync` and must not call `casterMap.render` before `casterMap.init` has run in `OnAfterRenderAsync`.
+- Request header reads time out after 10 seconds (`NtripCasterService.RequestHeaderTimeout`); `NtripRequestParser.ReadWithErrorAsync` returns the raw text received so far plus a failure reason (empty connection, incomplete headers, oversized headers, invalid request line, timeout).
+- `CasterRegistry.Changed` and `DiagnosticLog.Changed` fire on TCP threads. Blazor subscribers must marshal with `InvokeAsync` and must not call `casterMap.render` before `casterMap.init` has run in `OnAfterRenderAsync`.
 - Blazor pages inject `IDbContextFactory<CasterDbContext>` and create short-lived contexts; do not switch to a scoped `DbContext` (circuits are long-lived and EF contexts are not thread-safe).
 
 ## TLS / ACME

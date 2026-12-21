@@ -26,4 +26,9 @@ public sealed record NtripRequest(
     public string? GetHeader(string name) => Headers.TryGetValue(name, out var value) ? value : null;
 }
 
-public sealed record NtripRequestReadResult(NtripRequest Request, byte[] Leftover);
+public sealed record NtripRequestReadResult(NtripRequest Request, byte[] Leftover, string RawText = "");
+
+/// <summary>Outcome of reading a request header block. <see cref="RawHeaderText"/> is whatever arrived, even when the read failed.</summary>
+public sealed record NtripRequestReadOutcome(NtripRequestReadResult? Result, string? Error, string RawHeaderText);
+
+public sealed record BasicCredentials(string Username, string Password);

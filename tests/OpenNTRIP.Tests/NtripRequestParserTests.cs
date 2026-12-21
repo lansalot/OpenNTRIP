@@ -87,4 +87,49 @@ public class NtripRequestParserTests
 
         Assert.Null(await NtripRequestParser.ReadAsync(stream));
     }
+
+    [Fact]
+    public async Task ReadWithErrorAsync_reports_reason_and_raw_text_on_failure()
+    {
+        using var emptyStream = new MemoryStream();
+        var empty = await NtripRequestParser.ReadWithErrorAsync(emptyStream);
+        Assert.Null(empty.Result);
+        Assert.Contains("without sending any data", empty.Error);
+
+        using var garbageStream = new MemoryStream(Encoding.ASCII.GetBytes("HELLO\r\n\r\n"));
+        var garbage = await NtripRequestParser.ReadWithErrorAsync(garbageStream);
+        Assert.Null(garbage.Result);
+        Assert.Contains("not a valid NTRIP request", garbage.Error);
+        Assert.Contains("HELLO", garbage.RawHeaderText);
+
+        using var partialStream = new MemoryStream(Encoding.ASCII.GetBytes("GET /X HTTP/1.1\r\nHost: x"));
+        var partial = await NtripRequestParser.ReadWithErrorAsync(partialStream);
+        Assert.Null(partial.Result);
+        Assert.Contains("before the request headers were complete", partial.Error);
+        Assert.Contains("GET /X", partial.RawHeaderText);
+    }
+
+    [Fact]
+    public async Task Successful_read_keeps_raw_header_text()
+    {
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes("GET /BASE1 HTTP/1.1\r\nNtrip-Version: Ntrip/2.0\r\n\r\n"));
+
+        var outcome = await NtripRequestParser.ReadWithErrorAsync(stream);
+
+        Assert.NotNull(outcome.Result);
+        Assert.Null(outcome.Error);
+        Assert.Contains("GET /BASE1 HTTP/1.1", outcome.RawHeaderText);
+        Assert.Contains("GET /BASE1", outcome.Result!.RawText);
+    }
+
+    [Fact]
+    public void Decodes_basic_credentials_and_rejects_malformed_headers()
+    {
+        Assert.True(NtripRequestParser.TryDecodeBasicCredentials("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("base:pw")), out var credentials));
+        Assert.Equal("base", credentials.Username);
+        Assert.Equal("pw", credentials.Password);
+        Assert.False(NtripRequestParser.TryDecodeBasicCredentials("Basic not-base64!", out _));
+        Assert.False(NtripRequestParser.TryDecodeBasicCredentials("Bearer abc", out _));
+        Assert.False(NtripRequestParser.TryDecodeBasicCredentials("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("nocolon")), out _));
+    }
 }

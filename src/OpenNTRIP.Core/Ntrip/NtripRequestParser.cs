@@ -12,10 +12,18 @@ public static class NtripRequestParser
     /// <summary>
     /// Reads one NTRIP request header block from <paramref name="stream"/>.
     /// Returns <c>null</c> on EOF, oversized headers, or malformed input.
+    /// Use <see cref="ReadWithErrorAsync"/> when a diagnostic reason is needed.
+    /// </summary>
+    public static async Task<NtripRequestReadResult?> ReadAsync(Stream stream, CancellationToken cancellationToken = default) =>
+        (await ReadWithErrorAsync(stream, cancellationToken)).Result;
+
+    /// <summary>
+    /// Reads one NTRIP request header block and reports why reading failed.
     /// Bytes read past the header terminator are returned in <see cref="NtripRequestReadResult.Leftover"/>
     /// because NTRIP v2 bases may start streaming chunked data immediately after the request.
+    /// <see cref="NtripRequestReadOutcome.RawHeaderText"/> always holds whatever text arrived, even on failure.
     /// </summary>
-    public static async Task<NtripRequestReadResult?> ReadAsync(Stream stream, CancellationToken cancellationToken = default)
+    public static async Task<NtripRequestReadOutcome> ReadWithErrorAsync(Stream stream, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
 
@@ -27,13 +35,29 @@ public static class NtripRequestParser
         {
             if (collected.Length > MaxHeaderBytes)
             {
-                return null;
+                return new NtripRequestReadOutcome(null, $"Request headers exceeded the {MaxHeaderBytes / 1024} KB limit before the header terminator.", SnapshotText(collected));
             }
 
-            var read = await stream.ReadAsync(buffer, cancellationToken);
+            int read;
+            try
+            {
+                read = await stream.ReadAsync(buffer, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                var text = SnapshotText(collected);
+                var error = text.Length == 0
+                    ? "Timed out waiting for request headers: no data arrived."
+                    : "Timed out waiting for request headers: the data received was not a complete header block.";
+                return new NtripRequestReadOutcome(null, error, text);
+            }
+
             if (read == 0)
             {
-                return null;
+                var error = collected.Length == 0
+                    ? "Connection closed without sending any data."
+                    : "Connection closed before the request headers were complete (missing the blank line that terminates the headers).";
+                return new NtripRequestReadOutcome(null, error, SnapshotText(collected));
             }
 
             collected.Write(buffer, 0, read);
@@ -55,14 +79,22 @@ public static class NtripRequestParser
 
         if (headerEnd > MaxHeaderBytes)
         {
-            return null;
+            return new NtripRequestReadOutcome(null, $"Request headers exceeded the {MaxHeaderBytes / 1024} KB limit.", SnapshotText(collected));
         }
 
         var all = new ReadOnlySpan<byte>(collected.GetBuffer(), 0, (int)collected.Length);
         var headerText = Encoding.ASCII.GetString(all[..headerEnd]);
         var leftover = all[headerEnd..].ToArray();
 
-        return TryParse(headerText, leftover, out var result) ? result : null;
+        if (TryParse(headerText, leftover, out var result))
+        {
+            return new NtripRequestReadOutcome(result, null, headerText);
+        }
+
+        return new NtripRequestReadOutcome(
+            null,
+            "Header block is not a valid NTRIP request (expected 'GET /mount HTTP/1.x' or 'POST /mount HTTP/1.x').",
+            headerText);
     }
 
     public static bool TryParse(string headerText, byte[]? leftover, out NtripRequestReadResult result)
@@ -124,30 +156,50 @@ public static class NtripRequestParser
                 : NtripVersion.V1;
 
         var request = new NtripRequest(method, path, requestLine[2], headers, version);
-        result = new NtripRequestReadResult(request, leftover ?? []);
+        result = new NtripRequestReadResult(request, leftover ?? [], headerText);
         return true;
     }
 
-    /// <summary>Extracts the password from an <c>Authorization: Basic</c> header. Username is ignored.</summary>
-    public static bool TryGetBasicPassword(NtripRequest request, out string password)
+    /// <summary>Decodes an <c>Authorization: Basic</c> header into username and password.</summary>
+    public static bool TryDecodeBasicCredentials(string? authorizationHeader, out BasicCredentials credentials)
     {
-        password = string.Empty;
-        var header = request.GetHeader("Authorization");
-        if (header is null || !header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        credentials = null!;
+        if (authorizationHeader is null || !authorizationHeader.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
         try
         {
-            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header["Basic ".Length..].Trim()));
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(authorizationHeader["Basic ".Length..].Trim()));
             var separator = decoded.IndexOf(':');
-            password = separator < 0 ? decoded : decoded[(separator + 1)..];
-            return separator >= 0;
+            if (separator < 0)
+            {
+                return false;
+            }
+
+            credentials = new BasicCredentials(decoded[..separator], decoded[(separator + 1)..]);
+            return true;
         }
         catch (FormatException)
         {
             return false;
         }
     }
+
+    /// <summary>Extracts the password from an <c>Authorization: Basic</c> header. Username is ignored.</summary>
+    public static bool TryGetBasicPassword(NtripRequest request, out string password)
+    {
+        if (TryDecodeBasicCredentials(request.GetHeader("Authorization"), out var credentials))
+        {
+            password = credentials.Password;
+            return true;
+        }
+
+        password = string.Empty;
+        return false;
+    }
+
+    private static string SnapshotText(MemoryStream collected) =>
+        Encoding.ASCII.GetString(collected.GetBuffer(), 0, (int)Math.Min(collected.Length, MaxHeaderBytes));
 }

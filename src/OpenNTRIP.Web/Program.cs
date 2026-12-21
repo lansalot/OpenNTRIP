@@ -13,6 +13,7 @@ var connectionString = builder.Configuration.GetConnectionString("Caster") ?? "D
 builder.Services.AddDbContextFactory<CasterDbContext>(options => options.UseSqlite(connectionString));
 
 builder.Services.AddSingleton<MountPointAuthenticator>();
+builder.Services.AddSingleton<DiagnosticLog>();
 builder.Services.AddSingleton<CasterRegistry>();
 builder.Services.AddSingleton<NtripCasterService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<NtripCasterService>());

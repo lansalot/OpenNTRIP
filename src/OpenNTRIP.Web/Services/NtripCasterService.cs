@@ -12,14 +12,19 @@ namespace OpenNTRIP.Web.Services;
 /// <summary>
 /// Owns the raw TCP listener for the NTRIP protocol (default port 2101). Deliberately separate from the
 /// ASP.NET Core HTTP pipeline: NTRIP connections are long-lived byte streams, not HTTP request/response.
+/// Every connection outcome, including failure reasons and received passwords, is written to
+/// <see cref="DiagnosticLog"/> for the management-UI diagnostic panel.
 /// </summary>
 public sealed class NtripCasterService(
     IDbContextFactory<CasterDbContext> dbFactory,
     MountPointAuthenticator authenticator,
     CasterRegistry registry,
+    DiagnosticLog diagnostics,
     IConfiguration configuration,
     ILogger<NtripCasterService> logger) : BackgroundService
 {
+    private static readonly TimeSpan RequestHeaderTimeout = TimeSpan.FromSeconds(10);
+
     private readonly ConcurrentDictionary<string, ConnectedBase> _bases = new(StringComparer.Ordinal);
     private readonly int _port = configuration.GetValue("Ntrip:Port", 2101);
 
@@ -27,8 +32,23 @@ public sealed class NtripCasterService(
     {
         var listener = new TcpListener(IPAddress.IPv6Any, _port);
         listener.Server.DualMode = true;
-        listener.Start();
+        try
+        {
+            listener.Start();
+        }
+        catch (SocketException ex)
+        {
+            logger.LogError(ex, "NTRIP caster failed to bind TCP port {Port}", _port);
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, "-", "Listener", DiagnosticSeverity.Error,
+                $"Failed to bind TCP port {_port}: {ex.Message}"));
+            return;
+        }
+
         logger.LogInformation("NTRIP caster listening on TCP port {Port}", _port);
+        diagnostics.Add(new DiagnosticEntry(
+            DateTimeOffset.UtcNow, "-", "Listener", DiagnosticSeverity.Info,
+            $"NTRIP listener started on TCP port {_port}."));
 
         try
         {
@@ -67,13 +87,27 @@ public sealed class NtripCasterService(
             {
                 client.NoDelay = true;
                 var stream = client.GetStream();
-                var read = await NtripRequestParser.ReadAsync(stream, stoppingToken);
-                if (read is null)
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, remote, "Connection", DiagnosticSeverity.Info, "TCP connection accepted."));
+
+                using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                headerCts.CancelAfter(RequestHeaderTimeout);
+                var outcome = await NtripRequestParser.ReadWithErrorAsync(stream, headerCts.Token);
+
+                if (outcome.Result is null)
                 {
+                    if (!stoppingToken.IsCancellationRequested)
+                    {
+                        diagnostics.Add(new DiagnosticEntry(
+                            DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Error,
+                            outcome.Error ?? "Malformed request.",
+                            RawRequest: Printable(outcome.RawHeaderText)));
+                    }
+
                     return;
                 }
 
-                await RouteAsync(read.Request, read.Leftover, stream, remote, stoppingToken);
+                await RouteAsync(outcome.Result, stream, remote, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -87,45 +121,90 @@ public sealed class NtripCasterService(
             catch (Exception ex)
             {
                 logger.LogError(ex, "NTRIP connection from {Remote} failed", remote);
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, remote, "Connection", DiagnosticSeverity.Error,
+                    $"Unhandled error while handling the connection: {ex.GetType().Name}: {ex.Message}"));
             }
         }
     }
 
-    private async Task RouteAsync(NtripRequest request, byte[] leftover, Stream stream, string remote, CancellationToken ct)
+    private async Task RouteAsync(NtripRequestReadResult read, Stream stream, string remote, CancellationToken ct)
     {
+        var request = read.Request;
+        var raw = Printable(read.RawText);
+
+        var authHeader = request.GetHeader("Authorization");
+        string? username = null;
+        string? password = null;
+        var credentialsNote = "No Authorization header sent.";
+        if (authHeader is not null)
+        {
+            if (NtripRequestParser.TryDecodeBasicCredentials(authHeader, out var credentials))
+            {
+                username = credentials.Username;
+                password = credentials.Password;
+                credentialsNote = $"Basic auth username '{username}', password '{password}'.";
+            }
+            else
+            {
+                credentialsNote = $"Authorization header is not decodable Basic auth: '{authHeader}'.";
+            }
+        }
+
+        diagnostics.Add(new DiagnosticEntry(
+            DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Info,
+            $"{request.Method} {request.Path} ({request.HttpVersion}, NTRIP v{(int)request.Version}). {credentialsNote}",
+            username, password, raw));
+
         if (request.IsSourcetableRequest)
         {
             var table = await BuildSourcetableAsync(ct);
             await NtripResponseWriter.WriteSourcetableAsync(stream, table, request.Version, ct);
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Sourcetable", DiagnosticSeverity.Success,
+                $"Served sourcetable over NTRIP v{(int)request.Version}.",
+                username, password));
             return;
         }
 
-        NtripRequestParser.TryGetBasicPassword(request, out var password);
-        var (access, descriptor) = await authenticator.AuthenticateAsync(request.MountPoint, password, ct);
-        switch (access)
+        var auth = await authenticator.AuthenticateAsync(request.MountPoint, password, ct);
+        if (auth.Access == MountPointAccess.NotFound)
         {
-            case MountPointAccess.NotFound:
-                await NtripResponseWriter.WriteNotFoundAsync(stream, request.Version, ct);
-                return;
-            case MountPointAccess.Unauthorized:
-                await NtripResponseWriter.WriteUnauthorizedAsync(stream, request.Version, ct);
-                return;
+            await NtripResponseWriter.WriteNotFoundAsync(stream, request.Version, ct);
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Mount point", DiagnosticSeverity.Error,
+                $"Sent 404: {auth.Message}", username, password));
+            return;
         }
 
+        if (auth.Access == MountPointAccess.Unauthorized)
+        {
+            await NtripResponseWriter.WriteUnauthorizedAsync(stream, request.Version, ct);
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Authentication", DiagnosticSeverity.Error,
+                $"Sent 401: {auth.Message}", username, password));
+            return;
+        }
+
+        var descriptor = auth.MountPoint!;
         if (request.IsBasePush)
         {
-            if (descriptor!.SelectNearestBase)
+            if (descriptor.SelectNearestBase)
             {
                 // Virtual mount points only relay; they never accept a base push.
                 await NtripResponseWriter.WriteServiceUnavailableAsync(stream, request.Version, ct);
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Error,
+                    $"Rejected base push on '{descriptor.Name}': this is a virtual nearest-base mount point and does not accept base pushes. Register a normal mount point for the base to push to.",
+                    username, password));
                 return;
             }
 
-            await HandleBaseAsync(descriptor, request.Version, leftover, stream, remote, ct);
+            await HandleBaseAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, username, password, ct);
         }
         else
         {
-            await HandleRoverAsync(descriptor!, request.Version, stream, remote, ct);
+            await HandleRoverAsync(descriptor, auth.Message, request.Version, stream, remote, username, password, ct);
         }
     }
 
@@ -135,10 +214,13 @@ public sealed class NtripCasterService(
     /// </summary>
     private async Task HandleBaseAsync(
         MountPointDescriptor descriptor,
+        string authMessage,
         NtripVersion version,
         byte[] leftover,
         Stream stream,
         string remote,
+        string? username,
+        string? password,
         CancellationToken ct)
     {
         var position = descriptor.Latitude is { } latitude && descriptor.Longitude is { } longitude
@@ -149,10 +231,18 @@ public sealed class NtripCasterService(
         if (!_bases.TryAdd(descriptor.Name, connection))
         {
             await NtripResponseWriter.WriteServiceUnavailableAsync(stream, version, ct);
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Error,
+                $"Rejected base push on '{descriptor.Name}': a base is already connected to this mount point.",
+                username, password));
             return;
         }
 
         var session = registry.Add(CasterRole.Base, descriptor.Name, remote);
+        diagnostics.Add(new DiagnosticEntry(
+            DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Success,
+            $"Base push accepted on '{descriptor.Name}' (NTRIP v{(int)version}). {authMessage}",
+            username, password));
         try
         {
             await NtripResponseWriter.WriteBasePushAcceptedAsync(stream, version, ct);
@@ -172,6 +262,16 @@ public sealed class NtripCasterService(
 
                 await BroadcastAsync(connection, buffer.AsMemory(0, read), ct);
             }
+
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Info,
+                $"Base on '{descriptor.Name}' disconnected.", username, password));
+        }
+        catch (Exception ex) when (ex is IOException or SocketException)
+        {
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Warning,
+                $"Base on '{descriptor.Name}' connection ended: {ex.Message}", username, password));
         }
         finally
         {
@@ -202,21 +302,34 @@ public sealed class NtripCasterService(
     /// </summary>
     private async Task HandleRoverAsync(
         MountPointDescriptor descriptor,
+        string authMessage,
         NtripVersion version,
         Stream stream,
         string remote,
+        string? username,
+        string? password,
         CancellationToken ct)
     {
         ConnectedBase? subscribed = null;
         if (!descriptor.SelectNearestBase && !_bases.TryGetValue(descriptor.Name, out subscribed))
         {
             await NtripResponseWriter.WriteServiceUnavailableAsync(stream, version, ct);
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Error,
+                $"Rejected rover pull on '{descriptor.Name}': no base is currently connected to this mount point. (Rover pulls must use GET; a base pushing with GET is treated as a rover pull, not a base.)",
+                username, password));
             return;
         }
 
         var session = registry.Add(CasterRole.Rover, descriptor.Name, remote);
         var rover = new RoverConnection(stream, version);
         subscribed?.Rovers[rover.Id] = rover;
+        diagnostics.Add(new DiagnosticEntry(
+            DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Success,
+            descriptor.SelectNearestBase
+                ? $"Rover pull accepted on virtual mount point '{descriptor.Name}' (NTRIP v{(int)version}); waiting for NMEA GGA to pick the nearest base. {authMessage}"
+                : $"Rover pull accepted on '{descriptor.Name}' (NTRIP v{(int)version}). {authMessage}",
+            username, password));
 
         try
         {
@@ -254,6 +367,16 @@ public sealed class NtripCasterService(
 
                 lines.Clear();
             }
+
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Info,
+                $"Rover on '{descriptor.Name}' disconnected.", username, password));
+        }
+        catch (Exception ex) when (ex is IOException or SocketException)
+        {
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Warning,
+                $"Rover on '{descriptor.Name}' connection ended: {ex.Message}", username, password));
         }
         finally
         {
@@ -325,6 +448,24 @@ public sealed class NtripCasterService(
             Region = m.Region,
             City = m.City,
         }));
+    }
+
+    /// <summary>Replaces control characters other than CR/LF/TAB so raw TLS/garbage bytes are readable in the panel.</summary>
+    private static string Printable(string text)
+    {
+        const int maxLength = 4000;
+        if (text.Length > maxLength)
+        {
+            text = text[..maxLength] + "… (truncated)";
+        }
+
+        var builder = new StringBuilder(text.Length);
+        foreach (var ch in text)
+        {
+            builder.Append(char.IsControl(ch) && ch is not ('\r' or '\n' or '\t') ? '·' : ch);
+        }
+
+        return builder.ToString();
     }
 
     private sealed class ConnectedBase(string mountPoint, GnssPosition? position)
