@@ -26,9 +26,9 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 ## NTRIP behaviour
 
 - NTRIP is handled by a raw TCP listener, not ASP.NET Core middleware or endpoints. Do not route NTRIP through Kestrel or HTTP.
-- Direction convention: `POST /<mount>` = base push, `GET /<mount>` = rover pull, `GET /` = sourcetable. Legacy bases that push with GET are not supported yet.
+- Direction convention: `POST /<mount>` (NTRIP v2) and `SOURCE <password> <mountpoint>` (NTRIP v1, RTKLIB-style, password on the request line, `Source-Agent`/`STR` headers ignored) = base push; `GET /<mount>` = rover pull; `GET /` = sourcetable. A GET is always treated as a rover pull.
 - Version: only an explicit `Ntrip-Version: Ntrip/2.0` header selects v2; everything else is v1. v2 data streams are chunked; v1 uses `ICY 200 OK` followed by raw bytes.
-- Basic auth: username is ignored; the password is verified against the mount point's own hash, falling back to `CasterSettings.DefaultPasswordHash`. Hashes are PBKDF2 via `MountPointPasswords`; never store or compare plaintext.
+- Auth: the password comes from `Authorization: Basic` (username ignored) or, for `SOURCE` requests, from `NtripRequest.SourcePassword` on the request line. It is verified against the mount point's own hash, falling back to `CasterSettings.DefaultPasswordHash`. Hashes are PBKDF2 via `MountPointPasswords`; never store or compare plaintext.
 - Mount point names are compared ordinal (case-sensitive) everywhere, matching the unique SQLite index.
 - `MountPoint.SelectNearestBase` marks a virtual mount point: base pushes are rejected; rover NMEA GGA lines are parsed in `HandleRoverAsync` and the subscription switches to the nearest connected base that has coordinates. Base coordinates come from mount point config (`Latitude`/`Longitude`), not from the base stream.
 - Base payloads are relayed as raw bytes without de-chunking, so chunk framing sent by a v2 base is forwarded as data.
@@ -46,5 +46,6 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 ## Known gaps
 
 - Management UI has no operator login yet; do not expose it publicly.
-- No de-chunking of v2 base uploads, no v1 base push over GET.
+- No de-chunking of v2 base uploads. Bases that push with GET are not supported (GET is always a rover pull).
+- `SOURCE` requests do not auto-register a mount point: the mount point must already exist in the DB.
 - Sourcetable omits `CAS`/`NET` records.

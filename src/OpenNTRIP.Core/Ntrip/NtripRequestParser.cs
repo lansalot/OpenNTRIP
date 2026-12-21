@@ -106,33 +106,77 @@ public static class NtripRequestParser
         }
 
         var lines = headerText.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        var requestLine = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (requestLine.Length != 3)
+        var tokens = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
         {
             return false;
         }
 
-        var method = requestLine[0].ToUpperInvariant();
-        if (method is not ("GET" or "POST"))
-        {
-            return false;
-        }
+        string method;
+        string path;
+        string httpVersion;
+        string? sourcePassword = null;
 
-        if (!requestLine[2].StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase))
+        if (tokens[0].Equals("SOURCE", StringComparison.OrdinalIgnoreCase))
         {
-            return false;
-        }
+            // NTRIP v1 base push used by RTKLIB: "SOURCE <password> <mountpoint>".
+            // A blank password collapses to two tokens: "SOURCE <mountpoint>".
+            string mountPoint;
+            if (tokens.Length == 3)
+            {
+                sourcePassword = tokens[1];
+                mountPoint = tokens[2];
+            }
+            else if (tokens.Length == 2)
+            {
+                mountPoint = tokens[1];
+            }
+            else
+            {
+                return false;
+            }
 
-        var path = requestLine[1];
-        var query = path.IndexOf('?');
-        if (query >= 0)
-        {
-            path = path[..query];
-        }
+            mountPoint = mountPoint.Trim('/');
+            if (mountPoint.Length == 0)
+            {
+                return false;
+            }
 
-        if (!path.StartsWith('/'))
+            method = "SOURCE";
+            path = "/" + mountPoint;
+            httpVersion = "SOURCE";
+        }
+        else
         {
-            path = "/" + path;
+            if (tokens.Length != 3)
+            {
+                return false;
+            }
+
+            method = tokens[0].ToUpperInvariant();
+            if (method is not ("GET" or "POST"))
+            {
+                return false;
+            }
+
+            if (!tokens[2].StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            path = tokens[1];
+            var query = path.IndexOf('?');
+            if (query >= 0)
+            {
+                path = path[..query];
+            }
+
+            if (!path.StartsWith('/'))
+            {
+                path = "/" + path;
+            }
+
+            httpVersion = tokens[2];
         }
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -149,13 +193,14 @@ public static class NtripRequestParser
         }
 
         // Only an explicit Ntrip-Version: Ntrip/2.0 header selects v2 framing.
-        // Everything else, including HTTP/1.1 requests without the header, is treated as v1.
-        var version = headers.TryGetValue("Ntrip-Version", out var ntripVersion)
+        // Everything else, including HTTP/1.1 requests without the header and SOURCE pushes, is treated as v1.
+        var version = method != "SOURCE"
+            && headers.TryGetValue("Ntrip-Version", out var ntripVersion)
             && ntripVersion.Contains("2.0", StringComparison.Ordinal)
                 ? NtripVersion.V2
                 : NtripVersion.V1;
 
-        var request = new NtripRequest(method, path, requestLine[2], headers, version);
+        var request = new NtripRequest(method, path, httpVersion, headers, version, sourcePassword);
         result = new NtripRequestReadResult(request, leftover ?? [], headerText);
         return true;
     }

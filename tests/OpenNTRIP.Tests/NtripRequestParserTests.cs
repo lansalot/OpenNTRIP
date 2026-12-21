@@ -123,6 +123,45 @@ public class NtripRequestParserTests
     }
 
     [Fact]
+    public async Task Parses_rtklib_source_base_push_request()
+    {
+        var raw = Encoding.ASCII.GetBytes(
+            "SOURCE aog BALL\r\n" +
+            "Source-Agent: NTRIP RTKLIB/EX_2.5.0\r\n" +
+            "STR: STR;BALL;AOG;RTCM 3.3;1004(1),1012(1);2;GPS+GLO;AOG;USA;MN;Mpls;45.0;-93.0;0;0;sNTRIP;none;B;N;9600;\r\n\r\n");
+        using var stream = new MemoryStream(raw);
+
+        var result = await NtripRequestParser.ReadAsync(stream);
+
+        Assert.NotNull(result);
+        Assert.Equal("SOURCE", result.Request.Method);
+        Assert.Equal("BALL", result.Request.MountPoint);
+        Assert.Equal("aog", result.Request.SourcePassword);
+        Assert.Equal(NtripVersion.V1, result.Request.Version);
+        Assert.True(result.Request.IsSourceRequest);
+        Assert.True(result.Request.IsBasePush);
+        Assert.False(result.Request.IsSourcetableRequest);
+        Assert.Equal("NTRIP RTKLIB/EX_2.5.0", result.Request.GetHeader("Source-Agent"));
+        Assert.StartsWith("STR;BALL;", result.Request.GetHeader("STR"));
+    }
+
+    [Theory]
+    [InlineData("SOURCE  BALL\r\nSource-Agent: NTRIP RTKLIB\r\n\r\n", null, "BALL")]
+    [InlineData("SOURCE /BALL\r\n\r\n", null, "BALL")]
+    [InlineData("source pw1 /BASE1\r\n\r\n", "pw1", "BASE1")]
+    public async Task Parses_source_variants_with_optional_password_and_leading_slash(string text, string? expectedPassword, string expectedMountPoint)
+    {
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes(text));
+
+        var result = await NtripRequestParser.ReadAsync(stream);
+
+        Assert.NotNull(result);
+        Assert.True(result.Request.IsSourceRequest);
+        Assert.Equal(expectedPassword, result.Request.SourcePassword);
+        Assert.Equal(expectedMountPoint, result.Request.MountPoint);
+    }
+
+    [Fact]
     public void Decodes_basic_credentials_and_rejects_malformed_headers()
     {
         Assert.True(NtripRequestParser.TryDecodeBasicCredentials("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("base:pw")), out var credentials));

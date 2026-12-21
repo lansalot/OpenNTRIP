@@ -133,27 +133,41 @@ public sealed class NtripCasterService(
         var request = read.Request;
         var raw = Printable(read.RawText);
 
-        var authHeader = request.GetHeader("Authorization");
         string? username = null;
         string? password = null;
         var credentialsNote = "No Authorization header sent.";
-        if (authHeader is not null)
+        if (request.IsSourceRequest)
         {
-            if (NtripRequestParser.TryDecodeBasicCredentials(authHeader, out var credentials))
+            // RTKLIB-style NTRIP v1 base push: "SOURCE <password> <mountpoint>" carries the password on the request line.
+            password = request.SourcePassword;
+            credentialsNote = string.IsNullOrEmpty(password)
+                ? "SOURCE request carried no password."
+                : $"SOURCE request password '{password}' (from the first request line).";
+        }
+        else
+        {
+            var authHeader = request.GetHeader("Authorization");
+            if (authHeader is not null)
             {
-                username = credentials.Username;
-                password = credentials.Password;
-                credentialsNote = $"Basic auth username '{username}', password '{password}'.";
-            }
-            else
-            {
-                credentialsNote = $"Authorization header is not decodable Basic auth: '{authHeader}'.";
+                if (NtripRequestParser.TryDecodeBasicCredentials(authHeader, out var credentials))
+                {
+                    username = credentials.Username;
+                    password = credentials.Password;
+                    credentialsNote = $"Basic auth username '{username}', password '{password}'.";
+                }
+                else
+                {
+                    credentialsNote = $"Authorization header is not decodable Basic auth: '{authHeader}'.";
+                }
             }
         }
 
+        var requestDescription = request.IsSourceRequest
+            ? $"SOURCE {request.MountPoint} (NTRIP v1 base push)"
+            : $"{request.Method} {request.Path} ({request.HttpVersion}, NTRIP v{(int)request.Version})";
         diagnostics.Add(new DiagnosticEntry(
             DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Info,
-            $"{request.Method} {request.Path} ({request.HttpVersion}, NTRIP v{(int)request.Version}). {credentialsNote}",
+            $"{requestDescription}. {credentialsNote}",
             username, password, raw));
 
         if (request.IsSourcetableRequest)
@@ -316,7 +330,7 @@ public sealed class NtripCasterService(
             await NtripResponseWriter.WriteServiceUnavailableAsync(stream, version, ct);
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Error,
-                $"Rejected rover pull on '{descriptor.Name}': no base is currently connected to this mount point. (Rover pulls must use GET; a base pushing with GET is treated as a rover pull, not a base.)",
+                $"Rejected rover pull on '{descriptor.Name}': no base is currently connected to this mount point. (Rover pulls must use GET; a base must push with POST, or with 'SOURCE <password> <mountpoint>' for NTRIP v1 servers such as RTKLIB. A base pushing with GET is treated as a rover pull.)",
                 username, password));
             return;
         }
