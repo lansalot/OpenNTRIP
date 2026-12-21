@@ -1,5 +1,5 @@
 @page "/map"
-@implements IDisposable
+@implements IAsyncDisposable
 @using OpenNTRIP.Web.Services
 @inject CasterRegistry Registry
 @inject IJSRuntime JS
@@ -10,30 +10,41 @@
 
 <div id="caster-map" style="height: 480px; border-radius: 8px; border: 1px solid #ddd;"></div>
 
-<table>
+<table class="map-table">
     <thead>
         <tr>
             <th>Role</th>
             <th>Mount point</th>
             <th>Remote</th>
+            <th>Client</th>
             <th>Position</th>
             <th>Connected since (UTC)</th>
         </tr>
     </thead>
     <tbody>
-        @foreach (var session in _sessions)
+        @if (_sessions.Length == 0)
         {
             <tr>
-                <td>@session.Role</td>
-                <td>@session.MountPoint</td>
-                <td>@session.RemoteAddress</td>
-                <td>
-                    @(session.Position is { } position
-                        ? $"{position.Latitude:0.00000}, {position.Longitude:0.00000}"
-                        : "unknown")
-                </td>
-                <td>@session.ConnectedAt.UtcDateTime.ToString("HH:mm:ss")</td>
+                <td class="empty" colspan="6">No bases or rovers connected.</td>
             </tr>
+        }
+        else
+        {
+            @foreach (var session in _sessions)
+            {
+                <tr>
+                    <td>@session.Role</td>
+                    <td>@session.MountPoint</td>
+                    <td class="numeric">@session.RemoteAddress</td>
+                    <td class="agent">@(string.IsNullOrWhiteSpace(session.UserAgent) ? "unknown" : session.UserAgent)</td>
+                    <td class="numeric">
+                        @(session.Position is { } position
+                            ? $"{position.Latitude:0.00000}, {position.Longitude:0.00000}"
+                            : "unknown")
+                    </td>
+                    <td class="numeric">@session.ConnectedAt.UtcDateTime.ToString("HH:mm:ss")</td>
+                </tr>
+            }
         }
     </tbody>
 </table>
@@ -88,8 +99,28 @@
             })
             .ToArray();
 
-        await JS.InvokeVoidAsync("casterMap.render", markers);
+        // Cast to object so the array is serialized as one JS argument instead of
+        // being spread as the params array of InvokeVoidAsync.
+        await JS.InvokeVoidAsync("casterMap.render", (object)markers);
     }
 
-    public void Dispose() => Registry.Changed -= OnRegistryChanged;
+    public async ValueTask DisposeAsync()
+    {
+        Registry.Changed -= OnRegistryChanged;
+
+        if (!_mapReady)
+        {
+            return;
+        }
+
+        _mapReady = false;
+        try
+        {
+            await JS.InvokeVoidAsync("casterMap.destroy");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or OperationCanceledException)
+        {
+            // The circuit or page is gone; the Leaflet map is torn down with the browser document.
+        }
+    }
 }

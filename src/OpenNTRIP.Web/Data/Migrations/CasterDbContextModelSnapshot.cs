@@ -16,25 +16,6 @@ namespace OpenNTRIP.Web.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
-            modelBuilder.Entity("OpenNTRIP.Web.Data.CasterSettings", b =>
-                {
-                    b.Property<int>("Id")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("DefaultPasswordHash")
-                        .HasColumnType("TEXT");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("Settings");
-
-                    b.HasData(
-                        new
-                        {
-                            Id = 1
-                        });
-                });
-
             modelBuilder.Entity("OpenNTRIP.Web.Data.MountPoint", b =>
                 {
                     b.Property<int>("Id")
@@ -76,6 +57,9 @@ namespace OpenNTRIP.Web.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("SelectNearestBase")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("UseStreamPosition")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");

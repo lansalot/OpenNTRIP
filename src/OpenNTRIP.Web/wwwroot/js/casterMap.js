@@ -1,18 +1,40 @@
 window.casterMap = {
   map: null,
   layer: null,
+  element: null,
 
   init: function (elementId) {
-    if (this.map) {
+    const element = document.getElementById(elementId);
+    if (!element) {
       return;
     }
 
-    this.map = L.map(elementId).setView([20, 0], 2);
+    // Keep the live map only while it is still attached to the same container.
+    // After client-side navigation the page renders a new container element.
+    if (this.map && this.element === element && element.isConnected) {
+      this.map.invalidateSize();
+      return;
+    }
+
+    this.destroy();
+
+    this.element = element;
+    this.map = L.map(element).setView([20, 0], 2);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors'
     }).addTo(this.map);
     this.layer = L.layerGroup().addTo(this.map);
+  },
+
+  destroy: function () {
+    if (this.map) {
+      this.map.remove();
+    }
+
+    this.map = null;
+    this.layer = null;
+    this.element = null;
   },
 
   render: function (markers) {
@@ -22,7 +44,7 @@ window.casterMap = {
 
     this.layer.clearLayers();
     for (const marker of markers) {
-      const color = marker.role === 'Base' ? '#16a34a' : '#2563eb';
+      const color = marker.role === 'Base' ? '#2563eb' : '#16a34a';
       L.circleMarker([marker.latitude, marker.longitude], {
         radius: 8,
         color: color,

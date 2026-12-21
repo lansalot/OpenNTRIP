@@ -67,3 +67,49 @@ h1:focus {
 .sev-success td {
     background: #f0fbf3;
 }
+
+.map-table {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 1rem;
+    font-size: 0.9rem;
+}
+
+.map-table th,
+.map-table td {
+    border: 1px solid #d7dde5;
+    padding: 0.4rem 0.6rem;
+    text-align: left;
+    vertical-align: top;
+}
+
+.map-table thead th {
+    background: #eef2f7;
+    font-weight: 600;
+    white-space: nowrap;
+    border-bottom: 2px solid #c3ccd8;
+}
+
+.map-table tbody tr:nth-child(even) {
+    background: #f8fafc;
+}
+
+.map-table tbody tr:hover {
+    background: #eaf2ff;
+}
+
+.map-table td.numeric {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.map-table td.agent {
+    overflow-wrap: anywhere;
+    max-width: 28rem;
+}
+
+.map-table td.empty {
+    text-align: center;
+    color: #6b7280;
+    font-style: italic;
+}

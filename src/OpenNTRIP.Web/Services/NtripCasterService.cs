@@ -162,6 +162,13 @@ public sealed class NtripCasterService(
             }
         }
 
+        var userAgent = request.GetHeader("User-Agent");
+        if (string.IsNullOrWhiteSpace(userAgent))
+        {
+            userAgent = request.GetHeader("Source-Agent");
+        }
+        userAgent = string.IsNullOrWhiteSpace(userAgent) ? null : userAgent.Trim();
+
         var requestDescription = request.IsSourceRequest
             ? $"SOURCE {request.MountPoint} (NTRIP v1 base push)"
             : $"{request.Method} {request.Path} ({request.HttpVersion}, NTRIP v{(int)request.Version})";
@@ -214,11 +221,11 @@ public sealed class NtripCasterService(
                 return;
             }
 
-            await HandleBaseAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, username, password, ct);
+            await HandleBaseAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, userAgent, username, password, ct);
         }
         else
         {
-            await HandleRoverAsync(descriptor, auth.Message, request.Version, stream, remote, username, password, ct);
+            await HandleRoverAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, userAgent, username, password, ct);
         }
     }
 
@@ -233,14 +240,18 @@ public sealed class NtripCasterService(
         byte[] leftover,
         Stream stream,
         string remote,
+        string? userAgent,
         string? username,
         string? password,
         CancellationToken ct)
     {
-        var position = descriptor.Latitude is { } latitude && descriptor.Longitude is { } longitude
+        // Configured coordinates are ignored when the mount point is set to show the stream position.
+        var configuredPosition = !descriptor.UseStreamPosition
+            && descriptor.Latitude is { } latitude
+            && descriptor.Longitude is { } longitude
             ? new GnssPosition(latitude, longitude)
             : (GnssPosition?)null;
-        var connection = new ConnectedBase(descriptor.Name, position);
+        var connection = new ConnectedBase(descriptor.Name, configuredPosition);
 
         if (!_bases.TryAdd(descriptor.Name, connection))
         {
@@ -252,7 +263,31 @@ public sealed class NtripCasterService(
             return;
         }
 
-        var session = registry.Add(CasterRole.Base, descriptor.Name, remote);
+        var session = registry.Add(CasterRole.Base, descriptor.Name, remote, userAgent);
+        if (configuredPosition is { } initialPosition)
+        {
+            registry.UpdatePosition(session.Id, initialPosition);
+        }
+
+        // When the mount point has no configured coordinates or is configured to use the stream
+        // position, learn the base position from RTCM 1005/1006 station coordinates in the
+        // correction stream.
+        Rtcm3StationPositionParser? stationParser = configuredPosition is null ? new() : null;
+
+        void ObserveStreamPosition(ReadOnlySpan<byte> data)
+        {
+            if (stationParser is null)
+            {
+                return;
+            }
+
+            if (stationParser.TryAppend(data, out var streamPosition))
+            {
+                connection.Position = streamPosition;
+                registry.UpdatePosition(session.Id, streamPosition);
+                stationParser = null;
+            }
+        }
         diagnostics.Add(new DiagnosticEntry(
             DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Success,
             $"Base push accepted on '{descriptor.Name}' (NTRIP v{(int)version}). {authMessage}",
@@ -262,6 +297,7 @@ public sealed class NtripCasterService(
             await NtripResponseWriter.WriteBasePushAcceptedAsync(stream, version, ct);
             if (leftover.Length > 0)
             {
+                ObserveStreamPosition(leftover);
                 await BroadcastAsync(connection, leftover, ct);
             }
 
@@ -274,6 +310,7 @@ public sealed class NtripCasterService(
                     break;
                 }
 
+                ObserveStreamPosition(buffer.AsSpan(0, read));
                 await BroadcastAsync(connection, buffer.AsMemory(0, read), ct);
             }
 
@@ -318,8 +355,10 @@ public sealed class NtripCasterService(
         MountPointDescriptor descriptor,
         string authMessage,
         NtripVersion version,
+        byte[] leftover,
         Stream stream,
         string remote,
+        string? userAgent,
         string? username,
         string? password,
         CancellationToken ct)
@@ -335,7 +374,7 @@ public sealed class NtripCasterService(
             return;
         }
 
-        var session = registry.Add(CasterRole.Rover, descriptor.Name, remote);
+        var session = registry.Add(CasterRole.Rover, descriptor.Name, remote, userAgent);
         var rover = new RoverConnection(stream, version);
         subscribed?.Rovers[rover.Id] = rover;
         diagnostics.Add(new DiagnosticEntry(
@@ -352,21 +391,12 @@ public sealed class NtripCasterService(
             var buffer = new byte[1024];
             var pending = new StringBuilder();
             var lines = new List<string>(4);
-            while (true)
+
+            // Rover uploads are NMEA GGA sentences. They drive nearest-base routing on virtual
+            // mount points and provide the rover position shown on the map for every mount point.
+            void ProcessRoverUpload(ReadOnlySpan<byte> data)
             {
-                var read = await stream.ReadAsync(buffer, ct);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                if (!descriptor.SelectNearestBase)
-                {
-                    // Fixed mount point: rover uploads are not used.
-                    continue;
-                }
-
-                pending.Append(Encoding.ASCII.GetString(buffer, 0, read));
+                pending.Append(Encoding.ASCII.GetString(data));
                 ExtractLines(pending, lines);
                 foreach (var line in lines)
                 {
@@ -376,10 +406,29 @@ public sealed class NtripCasterService(
                     }
 
                     registry.UpdatePosition(session.Id, position);
-                    subscribed = ResubscribeToNearest(rover, subscribed, position);
+                    if (descriptor.SelectNearestBase)
+                    {
+                        subscribed = ResubscribeToNearest(rover, subscribed, position);
+                    }
                 }
 
                 lines.Clear();
+            }
+
+            if (leftover.Length > 0)
+            {
+                ProcessRoverUpload(leftover);
+            }
+
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer, ct);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                ProcessRoverUpload(buffer.AsSpan(0, read));
             }
 
             diagnostics.Add(new DiagnosticEntry(
@@ -401,10 +450,20 @@ public sealed class NtripCasterService(
 
     private ConnectedBase? ResubscribeToNearest(RoverConnection rover, ConnectedBase? current, GnssPosition roverPosition)
     {
+        // A disconnected base is immediately replaced by the nearest remaining base; hysteresis
+        // only applies while the current base is still online.
+        if (current is not null && !_bases.ContainsKey(current.MountPoint))
+        {
+            current = null;
+        }
+
         var candidates = _bases.Values
             .Where(b => b.Position is not null)
             .Select(b => new BasePosition(b.MountPoint, b.Position!.Value.Latitude, b.Position!.Value.Longitude));
-        var nearest = NearestBaseSelector.Select(roverPosition, candidates);
+        var currentPosition = current?.Position is { } position
+            ? new BasePosition(current.MountPoint, position.Latitude, position.Longitude)
+            : null;
+        var nearest = NearestBaseSelector.Select(roverPosition, candidates, currentPosition);
         if (nearest is null || !_bases.TryGetValue(nearest.MountPoint, out var next))
         {
             return current;
@@ -485,7 +544,7 @@ public sealed class NtripCasterService(
     private sealed class ConnectedBase(string mountPoint, GnssPosition? position)
     {
         public string MountPoint { get; } = mountPoint;
-        public GnssPosition? Position { get; } = position;
+        public GnssPosition? Position { get; set; } = position;
         public ConcurrentDictionary<Guid, RoverConnection> Rovers { get; } = new();
     }
 

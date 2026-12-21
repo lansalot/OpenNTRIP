@@ -6,79 +6,216 @@
 
 <PageTitle>Mount points</PageTitle>
 
-<h1>Mount points</h1>
+<div class="mount-points">
+    <header class="mp-header">
+        <div>
+            <h1>Mount points</h1>
+            <p class="mp-subtitle">NTRIP streams exposed by this caster. Bases push to a mount point; rovers pull from it.</p>
+        </div>
+        <span class="mp-count">@_mountPoints.Count @(_mountPoints.Count == 1 ? "mount point" : "mount points")</span>
+    </header>
 
-@if (_message is not null)
-{
-    <p><strong>@_message</strong></p>
-}
+    @if (_message is not null)
+    {
+        <div class="mp-alert @(_messageIsError ? "is-error" : "is-success")" role="status">@_message</div>
+    }
 
-<table>
-    <thead>
-        <tr>
-            <th>Name</th>
-            <th>Mode</th>
-            <th>Coordinates</th>
-            <th>Password</th>
-            <th></th>
-        </tr>
-    </thead>
-    <tbody>
-        @foreach (var mountPoint in _mountPoints)
+    <section class="mp-card">
+        <div class="mp-card-head">
+            <h2>Registered mount points</h2>
+        </div>
+
+        @if (_mountPoints.Count == 0)
         {
-            <tr>
-                <td>@mountPoint.Name</td>
-                <td>@(mountPoint.SelectNearestBase ? "Virtual (nearest base)" : "Base push")</td>
-                <td>
-                    @(mountPoint.Latitude is { } latitude && mountPoint.Longitude is { } longitude
-                        ? $"{latitude:0.0000}, {longitude:0.0000}"
-                        : "not set")
-                </td>
-                <td>@(mountPoint.PasswordHash is null ? "global default" : "own password")</td>
-                <td>
-                    <button @onclick="() => DeleteAsync(mountPoint.Id)">Delete</button>
-                </td>
-            </tr>
+            <div class="mp-empty">
+                <strong>No mount points yet.</strong>
+                <span>Register one below to start accepting NTRIP connections.</span>
+            </div>
         }
-    </tbody>
-</table>
+        else
+        {
+            <div class="mp-table-wrap">
+                <table class="mp-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Mode</th>
+                            <th>Location</th>
+                            <th>Password</th>
+                            <th class="mp-col-actions"><span class="mp-sr-only">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var mountPoint in _mountPoints)
+                        {
+                            <tr>
+                                <td><span class="mp-name">@mountPoint.Name</span></td>
+                                <td>
+                                    @if (mountPoint.SelectNearestBase)
+                                    {
+                                        <span class="mp-badge mp-badge-virtual">Virtual · nearest base</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mp-badge mp-badge-base">Base push</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (mountPoint.UseStreamPosition)
+                                    {
+                                        <span class="mp-badge mp-badge-stream">From stream</span>
+                                        <span class="mp-sub">RTCM 1005/1006</span>
+                                    }
+                                    else if (mountPoint.Latitude is { } latitude && mountPoint.Longitude is { } longitude)
+                                    {
+                                        <span class="mp-coords">@($"{latitude:0.0000}, {longitude:0.0000}")</span>
+                                        <span class="mp-sub">Configured coordinates</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mp-badge mp-badge-muted">Stream fallback</span>
+                                        <span class="mp-sub">No coordinates configured</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (mountPoint.PasswordHash is null)
+                                    {
+                                        <span class="mp-badge mp-badge-danger">Not set</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mp-badge mp-badge-ok">Set</span>
+                                    }
+                                </td>
+                                <td class="mp-col-actions">
+                                    <div class="mp-row-actions">
+                                        <button class="mp-secondary" @onclick="() => BeginEdit(mountPoint)">Edit</button>
+                                        <button class="mp-danger" @onclick="() => DeleteAsync(mountPoint.Id)">Delete</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
 
-<h2>Register a mount point</h2>
+    <section class="mp-card">
+        <div class="mp-card-head">
+            <h2>Register a mount point</h2>
+        </div>
 
-<div>
-    <label>
-        Name
-        <input @bind="_newName" placeholder="BASE1" />
-    </label>
-    <label>
-        Password (blank = global default)
-        <input type="password" @bind="_newPassword" />
-    </label>
-    <label>
-        Latitude
-        <input type="number" step="any" @bind="_newLatitude" />
-    </label>
-    <label>
-        Longitude
-        <input type="number" step="any" @bind="_newLongitude" />
-    </label>
-    <label>
-        <input type="checkbox" @bind="_newNearest" />
-        Virtual mount point (route rovers to the nearest connected base using their GGA)
-    </label>
-    <button @onclick="AddAsync">Register</button>
-</div>
+        <div class="mp-form">
+            <div class="mp-form-grid">
+                <label class="mp-field">
+                    <span>Name</span>
+                    <input @bind="_newName" placeholder="BASE1" autocomplete="off" />
+                    <small>Case-sensitive. Matches the path used by NTRIP clients.</small>
+                </label>
+                <label class="mp-field">
+                    <span>Password</span>
+                    <input type="password" @bind="_newPassword" placeholder="Required" autocomplete="new-password" />
+                    <small>Required for both base pushes and rover pulls.</small>
+                </label>
+                <label class="mp-field @(_newUseStreamPosition ? "is-disabled" : "")">
+                    <span>Latitude</span>
+                    <input type="number" step="any" min="-90" max="90" @bind="_newLatitude" disabled="@_newUseStreamPosition" placeholder="e.g. 51.5074" />
+                    <small>@(_newUseStreamPosition ? "Ignored while the stream position is enabled." : "Optional; used for the map and nearest-base routing.")</small>
+                </label>
+                <label class="mp-field @(_newUseStreamPosition ? "is-disabled" : "")">
+                    <span>Longitude</span>
+                    <input type="number" step="any" min="-180" max="180" @bind="_newLongitude" disabled="@_newUseStreamPosition" placeholder="e.g. -0.1278" />
+                    <small>@(_newUseStreamPosition ? "Ignored while the stream position is enabled." : "Optional; used for the map and nearest-base routing.")</small>
+                </label>
+            </div>
 
-<h2>Global default password</h2>
+            <div class="mp-checks">
+                <label class="mp-check">
+                    <input type="checkbox" @bind="_newNearest" />
+                    <span>
+                        Virtual mount point
+                        <small>Accepts no base push; rovers are routed to the nearest connected base using their NMEA GGA.</small>
+                    </span>
+                </label>
+                <label class="mp-check">
+                    <input type="checkbox" @bind="_newUseStreamPosition" />
+                    <span>
+                        Read base location from the stream
+                        <small>Show the position learned from RTCM 1005/1006 station coordinates instead of the user-provided latitude and longitude.</small>
+                    </span>
+                </label>
+            </div>
 
-<p>Mount points registered without their own password accept this password.</p>
+            <div class="mp-actions">
+                <button class="mp-primary" @onclick="AddAsync">Register mount point</button>
+            </div>
+        </div>
+    </section>
 
-<div>
-    <label>
-        New default password
-        <input type="password" @bind="_defaultPassword" />
-    </label>
-    <button @onclick="SaveDefaultPasswordAsync">Save</button>
+    @if (_editingId is not null)
+    {
+        <div class="mp-modal-backdrop" @onclick="CancelEdit">
+            <section class="mp-modal" role="dialog" aria-modal="true" aria-labelledby="edit-mount-point-title" @onclick:stopPropagation="true">
+                <div class="mp-card-head">
+                    <h2 id="edit-mount-point-title">Edit mount point</h2>
+                    <button class="mp-icon-button" @onclick="CancelEdit" aria-label="Close">×</button>
+                </div>
+
+                <div class="mp-form">
+                    @if (_editError is not null)
+                    {
+                        <div class="mp-alert is-error" role="alert">@_editError</div>
+                    }
+
+                    <div class="mp-form-grid">
+                        <label class="mp-field">
+                            <span>Name</span>
+                            <input @bind="_editName" autocomplete="off" />
+                            <small>Changing the name affects future connections only.</small>
+                        </label>
+                        <label class="mp-field">
+                            <span>New password</span>
+                            <input type="password" @bind="_editPassword" placeholder="Leave blank to keep current" autocomplete="new-password" />
+                            <small>Only enter a value to replace the existing password.</small>
+                        </label>
+                        <label class="mp-field @(_editUseStreamPosition ? "is-disabled" : "")">
+                            <span>Latitude</span>
+                            <input type="number" step="any" min="-90" max="90" @bind="_editLatitude" disabled="@_editUseStreamPosition" />
+                            <small>@(_editUseStreamPosition ? "Ignored while the stream position is enabled." : "Used for the map and nearest-base routing.")</small>
+                        </label>
+                        <label class="mp-field @(_editUseStreamPosition ? "is-disabled" : "")">
+                            <span>Longitude</span>
+                            <input type="number" step="any" min="-180" max="180" @bind="_editLongitude" disabled="@_editUseStreamPosition" />
+                            <small>@(_editUseStreamPosition ? "Ignored while the stream position is enabled." : "Used for the map and nearest-base routing.")</small>
+                        </label>
+                    </div>
+
+                    <div class="mp-checks">
+                        <label class="mp-check">
+                            <input type="checkbox" @bind="_editNearest" />
+                            <span>
+                                Virtual mount point
+                                <small>Accepts no base push; rovers are routed to the nearest connected base using their NMEA GGA.</small>
+                            </span>
+                        </label>
+                        <label class="mp-check">
+                            <input type="checkbox" @bind="_editUseStreamPosition" />
+                            <span>
+                                Read base location from the stream
+                                <small>Show the position learned from RTCM 1005/1006 station coordinates instead of the user-provided latitude and longitude.</small>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="mp-modal-actions">
+                        <button class="mp-ghost" @onclick="CancelEdit">Cancel</button>
+                        <button class="mp-primary" @onclick="SaveEditAsync">Save changes</button>
+                    </div>
+                </div>
+            </section>
+        </div>
+    }
 </div>
 
 @code {
@@ -88,8 +225,17 @@
     private double? _newLatitude;
     private double? _newLongitude;
     private bool _newNearest;
-    private string _defaultPassword = "";
+    private bool _newUseStreamPosition;
     private string? _message;
+    private bool _messageIsError;
+    private int? _editingId;
+    private string _editName = "";
+    private string _editPassword = "";
+    private double? _editLatitude;
+    private double? _editLongitude;
+    private bool _editNearest;
+    private bool _editUseStreamPosition;
+    private string? _editError;
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
@@ -99,38 +245,150 @@
         _mountPoints = await db.MountPoints.AsNoTracking().OrderBy(m => m.Name).ToListAsync();
     }
 
+    private void Notify(string message, bool isError = false)
+    {
+        _message = message;
+        _messageIsError = isError;
+    }
+
     private async Task AddAsync()
     {
         var name = _newName.Trim().Trim('/');
         if (name.Length == 0)
         {
-            _message = "Name is required.";
+            Notify("Name is required.", isError: true);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_newPassword))
+        {
+            Notify("Password is required.", isError: true);
+            return;
+        }
+
+        if (!_newUseStreamPosition && _newLatitude is < -90 or > 90)
+        {
+            Notify("Latitude must be between -90 and 90.", isError: true);
+            return;
+        }
+
+        if (!_newUseStreamPosition && _newLongitude is < -180 or > 180)
+        {
+            Notify("Longitude must be between -180 and 180.", isError: true);
             return;
         }
 
         await using var db = await DbFactory.CreateDbContextAsync();
         if (await db.MountPoints.AnyAsync(m => m.Name == name))
         {
-            _message = $"Mount point '{name}' already exists.";
+            Notify($"Mount point '{name}' already exists.", isError: true);
             return;
         }
 
         db.MountPoints.Add(new MountPoint
         {
             Name = name,
-            PasswordHash = string.IsNullOrEmpty(_newPassword) ? null : MountPointPasswords.Hash(_newPassword),
-            Latitude = _newLatitude,
-            Longitude = _newLongitude,
+            PasswordHash = MountPointPasswords.Hash(_newPassword),
+            Latitude = _newUseStreamPosition ? null : _newLatitude,
+            Longitude = _newUseStreamPosition ? null : _newLongitude,
             SelectNearestBase = _newNearest,
+            UseStreamPosition = _newUseStreamPosition,
         });
         await db.SaveChangesAsync();
 
-        _message = $"Registered '{name}'.";
+        Notify($"Registered '{name}'.");
         _newName = "";
         _newPassword = "";
         _newLatitude = null;
         _newLongitude = null;
         _newNearest = false;
+        _newUseStreamPosition = false;
+        await LoadAsync();
+    }
+
+    private void BeginEdit(MountPoint mountPoint)
+    {
+        _editingId = mountPoint.Id;
+        _editName = mountPoint.Name;
+        _editPassword = "";
+        _editLatitude = mountPoint.Latitude;
+        _editLongitude = mountPoint.Longitude;
+        _editNearest = mountPoint.SelectNearestBase;
+        _editUseStreamPosition = mountPoint.UseStreamPosition;
+        _editError = null;
+        _message = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = null;
+        _editError = null;
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (_editingId is not { } id)
+        {
+            return;
+        }
+
+        var name = _editName.Trim().Trim('/');
+        if (name.Length == 0)
+        {
+            _editError = "Name is required.";
+            return;
+        }
+
+        if (!_editUseStreamPosition && _editLatitude is < -90 or > 90)
+        {
+            _editError = "Latitude must be between -90 and 90.";
+            return;
+        }
+
+        if (!_editUseStreamPosition && _editLongitude is < -180 or > 180)
+        {
+            _editError = "Longitude must be between -180 and 180.";
+            return;
+        }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var entity = await db.MountPoints.SingleOrDefaultAsync(m => m.Id == id);
+        if (entity is null)
+        {
+            _editingId = null;
+            _editError = null;
+            Notify("That mount point no longer exists.", isError: true);
+            await LoadAsync();
+            return;
+        }
+
+        if (await db.MountPoints.AnyAsync(m => m.Name == name && m.Id != id))
+        {
+            _editError = $"Mount point '{name}' already exists.";
+            return;
+        }
+
+        if (entity.PasswordHash is null && string.IsNullOrWhiteSpace(_editPassword))
+        {
+            _editError = "This mount point has no password. Enter a new password.";
+            return;
+        }
+
+        entity.Name = name;
+        if (!string.IsNullOrWhiteSpace(_editPassword))
+        {
+            entity.PasswordHash = MountPointPasswords.Hash(_editPassword);
+        }
+
+        entity.Latitude = _editUseStreamPosition ? null : _editLatitude;
+        entity.Longitude = _editUseStreamPosition ? null : _editLongitude;
+        entity.SelectNearestBase = _editNearest;
+        entity.UseStreamPosition = _editUseStreamPosition;
+        await db.SaveChangesAsync();
+
+        _editingId = null;
+        _editError = null;
+        Notify($"Updated '{name}'.");
         await LoadAsync();
     }
 
@@ -138,23 +396,7 @@
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         await db.MountPoints.Where(m => m.Id == id).ExecuteDeleteAsync();
-        _message = "Deleted.";
+        Notify("Deleted.");
         await LoadAsync();
-    }
-
-    private async Task SaveDefaultPasswordAsync()
-    {
-        if (string.IsNullOrEmpty(_defaultPassword))
-        {
-            _message = "Enter a password first.";
-            return;
-        }
-
-        await using var db = await DbFactory.CreateDbContextAsync();
-        var settings = await db.Settings.SingleAsync(s => s.Id == CasterSettings.SingletonId);
-        settings.DefaultPasswordHash = MountPointPasswords.Hash(_defaultPassword);
-        await db.SaveChangesAsync();
-        _defaultPassword = "";
-        _message = "Global default password updated.";
     }
 }

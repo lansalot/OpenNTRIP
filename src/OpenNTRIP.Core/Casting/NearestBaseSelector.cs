@@ -8,13 +8,31 @@ public static class NearestBaseSelector
 {
     private const double EarthRadiusMeters = 6_371_000;
 
-    /// <summary>Returns the closest candidate, or null when there are no candidates. Ties go to the first candidate.</summary>
-    public static BasePosition? Select(GnssPosition rover, IEnumerable<BasePosition> bases)
+    /// <summary>
+    /// Distance in metres by which another base must beat the currently selected base before the
+    /// rover switches to it. Prevents flapping when the rover sits roughly equidistant between bases.
+    /// </summary>
+    public const double DefaultSwitchBufferMeters = 2000;
+
+    /// <summary>
+    /// Returns the base to use for the rover. Without a <paramref name="current"/> selection this is
+    /// simply the closest candidate (ties go to the first candidate). With a <paramref name="current"/>
+    /// selection that is still among the candidates, the selection is kept unless another base is
+    /// closer by more than <paramref name="switchBufferMeters"/>; if the current base is no longer
+    /// available (offline), the closest remaining candidate is returned immediately.
+    /// </summary>
+    public static BasePosition? Select(
+        GnssPosition rover,
+        IEnumerable<BasePosition> bases,
+        BasePosition? current = null,
+        double switchBufferMeters = DefaultSwitchBufferMeters)
     {
         ArgumentNullException.ThrowIfNull(bases);
 
         BasePosition? best = null;
         var bestDistance = double.MaxValue;
+        BasePosition? currentCandidate = null;
+        var currentDistance = double.MaxValue;
         foreach (var candidate in bases)
         {
             var distance = DistanceMeters(rover.Latitude, rover.Longitude, candidate.Latitude, candidate.Longitude);
@@ -23,6 +41,21 @@ public static class NearestBaseSelector
                 bestDistance = distance;
                 best = candidate;
             }
+
+            if (current is not null
+                && currentCandidate is null
+                && string.Equals(candidate.MountPoint, current.MountPoint, StringComparison.Ordinal))
+            {
+                currentCandidate = candidate;
+                currentDistance = distance;
+            }
+        }
+
+        if (currentCandidate is not null && best is not null
+            && !string.Equals(best.MountPoint, currentCandidate.MountPoint, StringComparison.Ordinal)
+            && currentDistance - bestDistance <= switchBufferMeters)
+        {
+            return currentCandidate;
         }
 
         return best;

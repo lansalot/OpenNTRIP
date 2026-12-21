@@ -16,6 +16,10 @@ public sealed class CasterSession
     public required CasterRole Role { get; init; }
     public required string MountPoint { get; init; }
     public required string RemoteAddress { get; init; }
+
+    /// <summary>Client software as reported by <c>User-Agent</c> (falling back to <c>Source-Agent</c>), or null when absent.</summary>
+    public string? UserAgent { get; init; }
+
     public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
     public GnssPosition? Position { get; set; }
 }
@@ -31,9 +35,15 @@ public sealed class CasterRegistry
 
     public event Action? Changed;
 
-    public CasterSession Add(CasterRole role, string mountPoint, string remoteAddress)
+    public CasterSession Add(CasterRole role, string mountPoint, string remoteAddress, string? userAgent = null)
     {
-        var session = new CasterSession { Role = role, MountPoint = mountPoint, RemoteAddress = remoteAddress };
+        var session = new CasterSession
+        {
+            Role = role,
+            MountPoint = mountPoint,
+            RemoteAddress = remoteAddress,
+            UserAgent = string.IsNullOrWhiteSpace(userAgent) ? null : userAgent.Trim(),
+        };
         _sessions[session.Id] = session;
         RaiseChanged();
         return session;

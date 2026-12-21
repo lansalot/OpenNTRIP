@@ -16,10 +16,10 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 - `src/OpenNTRIP.Core` — protocol logic, no ASP.NET/EF references: `Ntrip/NtripRequestParser`, `Ntrip/NtripResponseWriter`, `Ntrip/Sourcetable`, `Ntrip/GgaParser`, `Casting/NearestBaseSelector`. Put protocol rules here and cover them with unit tests.
 - `src/OpenNTRIP.Web/Program.cs` — composition root: Blazor Server, EF Core SQLite, Kestrel 443 (LettuceEncrypt) + 80 (ACME), `NtripCasterService` hosted service.
 - `src/OpenNTRIP.Web/Services/NtripCasterService.cs` — `BackgroundService` owning the raw `TcpListener` on 2101 and all NTRIP connection handling.
-- `src/OpenNTRIP.Web/Services/MountPointAuthenticator.cs` + `MountPointPasswords.cs` — mount point lookup, password hashing/verification. Auth failures return an operator-facing `Message` naming the received password and which password source was checked.
+- `src/OpenNTRIP.Web/Services/MountPointAuthenticator.cs` + `MountPointPasswords.cs` — mount point lookup, password hashing/verification. Every mount point has its own password; there is no global fallback. Auth failures return an operator-facing `Message` naming the received password.
 - `src/OpenNTRIP.Web/Services/DiagnosticLog.cs` — bounded in-memory ring buffer (500 entries) of NTRIP connection events, rendered on the Home page (`/`, panel "Connection diagnostics"). Entries carry failure reasons, the received Basic username/password in plain text, and the raw request header block. Keep them in memory only: never pass passwords to `ILogger`, disk, or the NTRIP wire.
 - `src/OpenNTRIP.Web/Services/CasterRegistry.cs` — in-memory live sessions for the map; nothing here is persisted.
-- `src/OpenNTRIP.Web/Data/` — `CasterDbContext`, `MountPoint`, `CasterSettings` (single row, `Id = 1`), `Migrations/`.
+- `src/OpenNTRIP.Web/Data/` — `CasterDbContext`, `MountPoint`, `Migrations/`.
 - `src/OpenNTRIP.Web/Components/Pages/MountPoints.razor` (`/mountpoints`) and `Map.razor` (`/map`); Leaflet is loaded from unpkg CDN in `App.razor` and driven by `wwwroot/js/casterMap.js`.
 - `tests/OpenNTRIP.Tests` — xUnit v2. No HTTP or TCP integration tests exist yet.
 
@@ -28,12 +28,12 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 - NTRIP is handled by a raw TCP listener, not ASP.NET Core middleware or endpoints. Do not route NTRIP through Kestrel or HTTP.
 - Direction convention: `POST /<mount>` (NTRIP v2) and `SOURCE <password> <mountpoint>` (NTRIP v1, RTKLIB-style, password on the request line, `Source-Agent`/`STR` headers ignored) = base push; `GET /<mount>` = rover pull; `GET /` = sourcetable. A GET is always treated as a rover pull.
 - Version: only an explicit `Ntrip-Version: Ntrip/2.0` header selects v2; everything else is v1. v2 data streams are chunked; v1 uses `ICY 200 OK` followed by raw bytes.
-- Auth: the password comes from `Authorization: Basic` (username ignored) or, for `SOURCE` requests, from `NtripRequest.SourcePassword` on the request line. It is verified against the mount point's own hash, falling back to `CasterSettings.DefaultPasswordHash`. Hashes are PBKDF2 via `MountPointPasswords`; never store or compare plaintext.
+- Auth: the password comes from `Authorization: Basic` (username ignored) or, for `SOURCE` requests, from `NtripRequest.SourcePassword` on the request line. It is verified against the mount point's own hash; a mount point without a hash rejects all logins. Hashes are PBKDF2 via `MountPointPasswords`; never store or compare plaintext.
 - Mount point names are compared ordinal (case-sensitive) everywhere, matching the unique SQLite index.
-- `MountPoint.SelectNearestBase` marks a virtual mount point: base pushes are rejected; rover NMEA GGA lines are parsed in `HandleRoverAsync` and the subscription switches to the nearest connected base that has coordinates. Base coordinates come from mount point config (`Latitude`/`Longitude`), not from the base stream.
+- `MountPoint.SelectNearestBase` marks a virtual mount point: base pushes are rejected; rover NMEA GGA lines are parsed in `HandleRoverAsync` and the subscription switches to the nearest connected base that has coordinates. GGA lines are parsed for every rover (not just virtual mount points) and update the rover's map position. Base coordinates come from mount point config (`Latitude`/`Longitude`) unless `UseStreamPosition` is set or coordinates are absent, in which case the base position is learned from RTCM 1005/1006 station coordinates in the base stream (`Rtcm3StationPositionParser`), not from rover traffic.
 - Base payloads are relayed as raw bytes without de-chunking, so chunk framing sent by a v2 base is forwarded as data.
 - Sourcetable has `STR` lines only (no `CAS`/`NET` records), ends with `ENDSOURCETABLE`, lists every registered mount point whether connected or not, and `Sourcetable.FormatRecord` strips `;` and newlines from field values.
-- Map positions: bases use configured lat/lon; rovers appear only after their GGA is parsed (virtual mount points). The map is admin UI only and must never leak into NTRIP responses or the sourcetable.
+- Map positions: bases use configured lat/lon, or RTCM 1005/1006 coordinates from the base stream when configured coordinates are unset or `UseStreamPosition` is enabled; rovers appear only after their GGA is parsed (any mount point). The map is admin UI only and must never leak into NTRIP responses or the sourcetable.
 - Request header reads time out after 10 seconds (`NtripCasterService.RequestHeaderTimeout`); `NtripRequestParser.ReadWithErrorAsync` returns the raw text received so far plus a failure reason (empty connection, incomplete headers, oversized headers, invalid request line, timeout).
 - `CasterRegistry.Changed` and `DiagnosticLog.Changed` fire on TCP threads. Blazor subscribers must marshal with `InvokeAsync` and must not call `casterMap.render` before `casterMap.init` has run in `OnAfterRenderAsync`.
 - Blazor pages inject `IDbContextFactory<CasterDbContext>` and create short-lived contexts; do not switch to a scoped `DbContext` (circuits are long-lived and EF contexts are not thread-safe).
@@ -49,3 +49,8 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 - No de-chunking of v2 base uploads. Bases that push with GET are not supported (GET is always a rover pull).
 - `SOURCE` requests do not auto-register a mount point: the mount point must already exist in the DB.
 - Sourcetable omits `CAS`/`NET` records.
+
+
+# Coding standard
+
+- At every checkpoint, commit to the current git branch with a descriptive message of what changed

@@ -15,7 +15,8 @@ public sealed record MountPointDescriptor(
     string Name,
     bool SelectNearestBase,
     double? Latitude,
-    double? Longitude);
+    double? Longitude,
+    bool UseStreamPosition);
 
 /// <summary>Result of mount point lookup and password check. <see cref="Message"/> is written for the diagnostic panel.</summary>
 public sealed record MountPointAuthResult(MountPointAccess Access, MountPointDescriptor? MountPoint, string Message);
@@ -24,7 +25,7 @@ public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> d
 {
     /// <summary>
     /// Resolves the mount point, then checks the supplied password against the mount point's own
-    /// hash, falling back to <see cref="CasterSettings.DefaultPasswordHash"/>. Username is not checked.
+    /// hash. Username is not checked.
     /// Failure messages embed the received password on purpose so operators can spot typos in the diagnostic panel.
     /// </summary>
     public async Task<MountPointAuthResult> AuthenticateAsync(
@@ -50,17 +51,12 @@ public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> d
         }
 
         var ownHash = entity.PasswordHash;
-        var globalHash = ownHash is null
-            ? (await db.Settings.AsNoTracking()
-                .SingleOrDefaultAsync(s => s.Id == CasterSettings.SingletonId, cancellationToken))?.DefaultPasswordHash
-            : null;
-
-        if (ownHash is null && globalHash is null)
+        if (ownHash is null)
         {
             return new MountPointAuthResult(
                 MountPointAccess.Unauthorized,
                 null,
-                $"Mount point '{entity.Name}' has no password of its own and no global default password is configured, so no password can be accepted.");
+                $"Mount point '{entity.Name}' has no password set, so no password can be accepted. Delete and re-register it with a password.");
         }
 
         if (string.IsNullOrEmpty(password))
@@ -71,9 +67,8 @@ public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> d
                 $"Mount point '{entity.Name}' requires a password, but no usable Basic password was received.");
         }
 
-        var source = ownHash is not null ? "the password set on the mount point" : "the global default password";
-        var hash = ownHash ?? globalHash;
-        if (!MountPointPasswords.Verify(hash, password))
+        const string source = "the password set on the mount point";
+        if (!MountPointPasswords.Verify(ownHash, password))
         {
             return new MountPointAuthResult(
                 MountPointAccess.Unauthorized,
@@ -81,7 +76,8 @@ public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> d
                 $"Received password '{password}' does not match {source} for mount point '{entity.Name}'.");
         }
 
-        var descriptor = new MountPointDescriptor(entity.Id, entity.Name, entity.SelectNearestBase, entity.Latitude, entity.Longitude);
+        var descriptor = new MountPointDescriptor(
+            entity.Id, entity.Name, entity.SelectNearestBase, entity.Latitude, entity.Longitude, entity.UseStreamPosition);
         return new MountPointAuthResult(
             MountPointAccess.Granted,
             descriptor,
