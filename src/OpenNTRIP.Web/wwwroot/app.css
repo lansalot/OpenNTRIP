@@ -68,6 +68,33 @@ h1:focus {
     background: #f0fbf3;
 }
 
+.map-filter {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin: 0.75rem 0;
+    font-size: 0.9rem;
+}
+
+.map-filter-label {
+    font-weight: 600;
+    color: #374151;
+}
+
+.map-filter label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+.map-filter-count {
+    margin-left: auto;
+    color: #6b7280;
+    font-variant-numeric: tabular-nums;
+}
+
 .map-table {
     border-collapse: collapse;
     width: 100%;

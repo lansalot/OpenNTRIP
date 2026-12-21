@@ -8,6 +8,19 @@
 
 <h1>Connected bases and rovers</h1>
 
+<div class="map-filter">
+    <span class="map-filter-label">Show:</span>
+    <label>
+        <input type="checkbox" @bind="_showBases" @bind:after="OnFilterChanged" />
+        Base
+    </label>
+    <label>
+        <input type="checkbox" @bind="_showRovers" @bind:after="OnFilterChanged" />
+        Rover
+    </label>
+    <span class="map-filter-count">@_visibleSessions.Length shown</span>
+</div>
+
 <div id="caster-map" style="height: 480px; border-radius: 8px; border: 1px solid #ddd;"></div>
 
 <table class="map-table">
@@ -22,15 +35,19 @@
         </tr>
     </thead>
     <tbody>
-        @if (_sessions.Length == 0)
+        @if (_visibleSessions.Length == 0)
         {
             <tr>
-                <td class="empty" colspan="6">No bases or rovers connected.</td>
+                <td class="empty" colspan="6">
+                    @(_sessions.Length == 0
+                        ? "No bases or rovers connected."
+                        : "No sessions match the current filter.")
+                </td>
             </tr>
         }
         else
         {
-            @foreach (var session in _sessions)
+            @foreach (var session in _visibleSessions)
             {
                 <tr>
                     <td>@session.Role</td>
@@ -51,12 +68,16 @@
 
 @code {
     private CasterSession[] _sessions = [];
+    private CasterSession[] _visibleSessions = [];
     private bool _mapReady;
+    private bool _showBases = true;
+    private bool _showRovers = true;
 
     protected override void OnInitialized()
     {
         Registry.Changed += OnRegistryChanged;
         _sessions = [.. Registry.Snapshot()];
+        ApplyFilter();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -76,6 +97,7 @@
         _ = InvokeAsync(async () =>
         {
             _sessions = [.. Registry.Snapshot()];
+            ApplyFilter();
             if (_mapReady)
             {
                 await PushMarkersAsync();
@@ -85,9 +107,28 @@
         });
     }
 
+    private async Task OnFilterChanged()
+    {
+        ApplyFilter();
+        if (_mapReady)
+        {
+            await PushMarkersAsync();
+        }
+    }
+
+    private void ApplyFilter()
+    {
+        _visibleSessions = [.. _sessions.Where(s => s.Role switch
+        {
+            CasterRole.Base => _showBases,
+            CasterRole.Rover => _showRovers,
+            _ => true,
+        })];
+    }
+
     private async Task PushMarkersAsync()
     {
-        var markers = _sessions
+        var markers = _visibleSessions
             .Where(s => s.Position is not null)
             .Select(s => (object)new
             {
