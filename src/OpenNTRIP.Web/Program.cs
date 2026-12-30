@@ -10,6 +10,10 @@ using OpenNTRIP.Web.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Cap graceful-shutdown wait: open Blazor Server circuits otherwise hold shutdown for the 30s default.
+builder.Services.Configure<HostOptions>(options =>
+    options.ShutdownTimeout = TimeSpan.FromSeconds(5));
+
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
