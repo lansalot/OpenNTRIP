@@ -11,8 +11,8 @@ using OpenNTRIP.Web.Data;
 namespace OpenNTRIP.Web.Data.Migrations
 {
     [DbContext(typeof(CasterDbContext))]
-    [Migration("20261230175434_AddBlockedTargets")]
-    partial class AddBlockedTargets
+    [Migration("20261230180908_AddBlockedTargetAsnName")]
+    partial class AddBlockedTargetAsnName
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
