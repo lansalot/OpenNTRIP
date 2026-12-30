@@ -6,6 +6,10 @@ Compose v2.24 or newer).
 
 ## Quick start
 
+The build context is the repository root. Run from a full checkout (or copy of the repo) where
+`Dockerfile`, `docker-compose.yml`, `global.json`, and `src/` are all present — copying only the
+deployment files to the server produces an empty build context.
+
 1. Copy `.env.example` to `.env` and set your interfaces/ports (see table below).
 2. Build and start:
 
