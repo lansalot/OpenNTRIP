@@ -7,23 +7,23 @@
 ## Architecture at a glance
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        OpenNTRIP caster                             │
+┌────────────────────────────────────────────────────────────────────┐
+│                        OpenNTRIP caster                            │
 │  ┌──────────────────────┐    ┌──────────────────────────────────┐  │
 │  │  NTRIP TCP :2101     │    │  Management UI (Blazor Server)   │  │
 │  │  ┌────────────────┐  │    │  ┌────────────────────────────┐  │  │
-│  │  │ Raw TcpListener │  │    │  │ /              Home        │  │  │
+│  │  │ Raw TcpListener│  │    │  │ /              Home        │  │  │
 │  │  │ (not Kestrel)  │  │    │  │ /mountpoints     Admin     │  │  │
 │  │  └────────────────┘  │    │  │ /map             Live map  │  │  │
 │  └──────────┬───────────┘    │  └────────────────────────────┘  │  │
 │             │                └───────────────┬──────────────────┘  │
 │             │                        ┌──────┴──────┐               │
 │             ▼                        ▼             ▼               │
-│  ┌────────────────────┐    ┌─────────────────┐ ┌──────────────┐   │
-│  │ CasterRegistry     │    │ DiagnosticLog   │ │ SQLite +     │   │
-│  │ (live sessions)    │    │ (500 entries)   │ │ EF Core      │   │
-│  └────────────────────┘    └─────────────────┘ └──────────────┘   │
-└─────────────────────────────────────────────────────────────────────┘
+│  ┌────────────────────┐    ┌─────────────────┐ ┌──────────────┐    │
+│  │ CasterRegistry     │    │ DiagnosticLog   │ │ SQLite +     │    │
+│  │ (live sessions)    │    │ (500 entries)   │ │ EF Core      │    │
+│  └────────────────────┘    └─────────────────┘ └──────────────┘    │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
 - **NTRIP protocol** runs on a dedicated raw `TcpListener` (port 2101), **not** through ASP.NET Core middleware.
@@ -95,7 +95,7 @@ docker compose up -d --build
 | `Management__HttpsPort` | `8443` | Admin HTTPS port |
 | `Management__HttpAddress` | `127.0.0.1` | ACME HTTP bind interface |
 | `Management__HttpPort` | `8080` | ACME HTTP port |
-| `App__Password` | *(required)* | Management UI sign-in password |
+| `App__Password` | *(required)* | Management UI sign-in password (default is change-me) |
 | `LettuceEncrypt__AcceptTermsOfService` | unset | Set `true` to enable Let's Encrypt |
 | `LettuceEncrypt__EmailAddress` | unset | ACME account email |
 | `LettuceEncrypt__DomainNames__0` | unset | Public hostname for the certificate |
