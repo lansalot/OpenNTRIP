@@ -37,6 +37,12 @@
     --badge-bg-danger: #da3633;
     --badge-bg-stream: #0969da;
 
+    --badge-text-base: #79c0ff;
+    --badge-text-virtual: #d2a8ff;
+    --badge-text-ok: #56d364;
+    --badge-text-danger: #ff7b72;
+    --badge-text-stream: #79c0ff;
+
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
     --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.6);
@@ -85,6 +91,12 @@
         --accent-danger: #cf222e;
         --accent-danger-hover: #a40e26;
 
+        --badge-text-base: #0969da;
+        --badge-text-virtual: #8250df;
+        --badge-text-ok: #1a7f37;
+        --badge-text-danger: #cf222e;
+        --badge-text-stream: #0e7490;
+
         --shadow-sm: 0 1px 2px rgba(27, 31, 36, 0.08);
         --shadow-md: 0 4px 12px rgba(27, 31, 36, 0.12);
         --shadow-lg: 0 8px 24px rgba(27, 31, 36, 0.16);
@@ -118,6 +130,12 @@ html[data-theme="dark"] {
     --accent-warning-hover: #e3b341;
     --accent-danger: #f85149;
     --accent-danger-hover: #ff7b72;
+
+    --badge-text-base: #79c0ff;
+    --badge-text-virtual: #d2a8ff;
+    --badge-text-ok: #56d364;
+    --badge-text-danger: #ff7b72;
+    --badge-text-stream: #79c0ff;
 }
 
 /* ==========================================================================
