@@ -45,7 +45,16 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<NtripCasterService
 
 // ACME / Let's Encrypt via LettuceEncrypt. Development uses the ASP.NET Core dev certificate.
 // Production needs LettuceEncrypt:DomainNames, EmailAddress and AcceptTermsOfService=true.
-builder.Services.AddLettuceEncrypt();
+// ACME account keys and certificates persist under LettuceEncrypt:PersistDirectory so they
+// survive restarts (in Docker this must be the writable /data volume, root fs is read-only).
+var lettucePersistDirectory = builder.Configuration["LettuceEncrypt:PersistDirectory"];
+if (string.IsNullOrWhiteSpace(lettucePersistDirectory))
+{
+    lettucePersistDirectory = Path.Combine(builder.Environment.ContentRootPath, "lettuceencrypt");
+}
+
+builder.Services.AddLettuceEncrypt()
+    .PersistDataToDirectory(new DirectoryInfo(lettucePersistDirectory), pfxPassword: null);
 
 var httpsPort = builder.Configuration.GetValue("Management:HttpsPort", 443);
 var httpPort = builder.Configuration.GetValue("Management:HttpPort", 80);
