@@ -108,14 +108,13 @@ app.UseAuthorization();
 
 app.MapStaticAssets();
 
-// Login page - no auth required
-app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode()
-    .AddAdditionalAssemblies(typeof(Program).Assembly);
-
-// Login endpoint
-app.MapPost("/login", async (HttpContext ctx, AppAuthService auth, string password, string? returnUrl) =>
+// Login endpoint (separate from Razor Component to avoid ambiguous match)
+app.MapPost("/login-handler", async (HttpContext ctx, AppAuthService auth) =>
 {
+    var form = await ctx.Request.ReadFormAsync();
+    var password = form["password"].ToString();
+    var returnUrl = form["returnUrl"].ToString();
+
     if (auth.Verify(password))
     {
         var claims = new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "admin") };
@@ -137,7 +136,7 @@ app.MapPost("/logout", async (HttpContext ctx) =>
     ctx.Response.Redirect("/login");
 });
 
-// Require auth for all other Razor Components
+// Require auth for all Razor Components (Login page uses [AllowAnonymous])
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .RequireAuthorization();

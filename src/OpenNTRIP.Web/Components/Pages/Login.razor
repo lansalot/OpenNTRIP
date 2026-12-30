@@ -2,6 +2,7 @@
 @attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
 @inject NavigationManager Navigation
 @inject IHttpContextAccessor HttpContextAccessor
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 
 <PageTitle>Sign in - OpenNTRIP</PageTitle>
 
@@ -25,8 +26,9 @@
         </div>
     }
 
-        <form method="post" action="/login" class="login-form">
+        <form method="post" action="/login-handler" class="login-form">
             <input type="hidden" name="returnUrl" value="@_returnUrl" />
+            <input type="hidden" name="__RequestVerificationToken" value="@Antiforgery.GetAndStoreTokens(HttpContextAccessor.HttpContext!).RequestToken" />
 
             <div class="form-group">
                 <label for="password">Password</label>
