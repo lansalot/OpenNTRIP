@@ -44,12 +44,35 @@ window.casterMap = {
 
     this.layer.clearLayers();
     for (const marker of markers) {
-      const color = marker.role === 'Base' ? '#2563eb' : '#16a34a';
+      let color;
+      let radius = 8;
+      let fillOpacity = 0.85;
+
+      switch (marker.type) {
+        case 'mountpoint':
+          // Registered mount points: blue, but green if there's an active base pushing
+          color = marker.isActiveBase ? '#16a34a' : '#2563eb';
+          break;
+        case 'activebase':
+          // Active base connection: green
+          color = '#16a34a';
+          radius = 10;
+          fillOpacity = 1.0;
+          break;
+        case 'rover':
+          // Rover: orange
+          color = '#ea580c';
+          break;
+        default:
+          // Legacy fallback
+          color = marker.role === 'Base' ? '#2563eb' : '#16a34a';
+      }
+
       L.circleMarker([marker.latitude, marker.longitude], {
-        radius: 8,
+        radius: radius,
         color: color,
         fillColor: color,
-        fillOpacity: 0.85
+        fillOpacity: fillOpacity
       })
         .bindTooltip(marker.label)
         .bindPopup(marker.label)

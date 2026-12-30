@@ -483,3 +483,4 @@ $RECYCLE.BIN/
 
 # Local SQLite caster database
 opentrip.db*
+examplebases.csv

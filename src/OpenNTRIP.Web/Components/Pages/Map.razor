@@ -1,8 +1,11 @@
 @page "/map"
 @implements IAsyncDisposable
+@using Microsoft.EntityFrameworkCore
 @using OpenNTRIP.Web.Services
+@using OpenNTRIP.Web.Data
 @inject CasterRegistry Registry
 @inject IJSRuntime JS
+@inject IDbContextFactory<CasterDbContext> DbFactory
 
 <PageTitle>Map</PageTitle>
 
@@ -96,15 +99,25 @@
 @code {
     private CasterSession[] _sessions = [];
     private CasterSession[] _visibleSessions = [];
+    private MountPoint[] _mountPoints = [];
     private bool _mapReady;
     private bool _showBases = true;
     private bool _showRovers = true;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         Registry.Changed += OnRegistryChanged;
         _sessions = [.. Registry.Snapshot()];
+        await LoadMountPointsAsync();
         ApplyFilter();
+    }
+
+    private async Task LoadMountPointsAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _mountPoints = await db.MountPoints
+            .Where(m => m.Latitude.HasValue && m.Longitude.HasValue)
+            .ToArrayAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -155,21 +168,45 @@
 
     private async Task PushMarkersAsync()
     {
-        var markers = _visibleSessions
-            .Where(s => s.Position is not null)
-            .Select(s => (object)new
+        // Active base mount points (for green highlighting)
+        var activeBaseMountPoints = _visibleSessions
+            .Where(s => s.Role == CasterRole.Base)
+            .Select(s => s.MountPoint)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var markers = new List<object>();
+
+        // All registered mount points with coordinates (blue)
+        foreach (var mp in _mountPoints)
+        {
+            var isActiveBase = activeBaseMountPoints.Contains(mp.Name);
+            markers.Add(new
             {
-                role = s.Role.ToString(),
+                type = "mountpoint",
+                mountPoint = mp.Name,
+                latitude = mp.Latitude!.Value,
+                longitude = mp.Longitude!.Value,
+                label = $"Mount point · {mp.Name}",
+                isActiveBase = isActiveBase,
+            });
+        }
+
+        // Active sessions (bases with position override mount point, rovers as separate markers)
+        foreach (var s in _visibleSessions.Where(s => s.Position is not null))
+        {
+            var isBase = s.Role == CasterRole.Base;
+            markers.Add(new
+            {
+                type = isBase ? "activebase" : "rover",
                 mountPoint = s.MountPoint,
                 latitude = s.Position!.Value.Latitude,
                 longitude = s.Position!.Value.Longitude,
                 label = $"{s.Role} · {s.MountPoint} · {s.RemoteAddress}",
-            })
-            .ToArray();
+                isActiveBase = isBase,
+            });
+        }
 
-        // Cast to object so the array is serialized as one JS argument instead of
-        // being spread as the params array of InvokeVoidAsync.
-        await JS.InvokeVoidAsync("casterMap.render", (object)markers);
+        await JS.InvokeVoidAsync("casterMap.render", (object)markers.ToArray());
     }
 
     public async ValueTask DisposeAsync()
