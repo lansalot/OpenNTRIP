@@ -21,6 +21,7 @@ public sealed class NtripCasterService(
     MountPointAuthenticator authenticator,
     CasterRegistry registry,
     DiagnosticLog diagnostics,
+    BlockService blocks,
     IConfiguration configuration,
     ILogger<NtripCasterService> logger) : BackgroundService
 {
@@ -143,11 +144,23 @@ public sealed class NtripCasterService(
     {
         using (client)
         {
+            var remoteEndPoint = client.Client.RemoteEndPoint as IPEndPoint;
+            var remoteAddress = remoteEndPoint?.Address;
             var remote = client.Client.RemoteEndPoint?.ToString() ?? "unknown";
             string? rawHeader = null;
             try
             {
                 client.NoDelay = true;
+
+                // Block-list check runs before reading any request bytes and before replying.
+                if (remoteAddress is not null && blocks.Match(remoteAddress) is { } blocked)
+                {
+                    diagnostics.Add(new DiagnosticEntry(
+                        DateTimeOffset.UtcNow, remote, "Blocked", DiagnosticSeverity.Warning,
+                        $"Dropped connection from blocked target '{blocked.Target}': {blocked.Reason}"));
+                    return;
+                }
+
                 var stream = client.GetStream();
                 diagnostics.Add(new DiagnosticEntry(
                     DateTimeOffset.UtcNow, remote, "Connection", DiagnosticSeverity.Info, "TCP connection accepted."));
@@ -161,16 +174,21 @@ public sealed class NtripCasterService(
                 {
                     if (!stoppingToken.IsCancellationRequested)
                     {
+                        var error = outcome.Error ?? "Malformed request.";
                         diagnostics.Add(new DiagnosticEntry(
                             DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Error,
-                            outcome.Error ?? "Malformed request.",
+                            error,
                             RawRequest: Printable(outcome.RawHeaderText)));
+                        if (remoteAddress is not null)
+                        {
+                            blocks.RecordFailure(remoteAddress, error);
+                        }
                     }
 
                     return;
                 }
 
-                await RouteAsync(outcome.Result, stream, remote, stoppingToken);
+                await RouteAsync(outcome.Result, stream, remote, remoteAddress, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -192,7 +210,12 @@ public sealed class NtripCasterService(
         }
     }
 
-    private async Task RouteAsync(NtripRequestReadResult read, Stream stream, string remote, CancellationToken ct)
+    private async Task RouteAsync(
+        NtripRequestReadResult read,
+        Stream stream,
+        string remote,
+        IPAddress? remoteAddress,
+        CancellationToken ct)
     {
         var request = read.Request;
         var raw = Printable(read.RawText);
@@ -247,6 +270,11 @@ public sealed class NtripCasterService(
             if (request.IsBrowserRequest)
             {
                 await NtripResponseWriter.WriteBrowserSourcetableAsync(stream, table, ct);
+                if (remoteAddress is not null)
+                {
+                    blocks.RecordSuccess(remoteAddress);
+                }
+
                 diagnostics.Add(new DiagnosticEntry(
                     DateTimeOffset.UtcNow, remote, "Sourcetable", DiagnosticSeverity.Success,
                     "Served sourcetable to a web browser as HTTP text/plain.",
@@ -255,6 +283,11 @@ public sealed class NtripCasterService(
             }
 
             await NtripResponseWriter.WriteSourcetableAsync(stream, table, request.Version, ct);
+            if (remoteAddress is not null)
+            {
+                blocks.RecordSuccess(remoteAddress);
+            }
+
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Sourcetable", DiagnosticSeverity.Success,
                 $"Served sourcetable over NTRIP v{(int)request.Version}.",
@@ -265,10 +298,16 @@ public sealed class NtripCasterService(
         if (request.IsBrowserRequest)
         {
             await NtripResponseWriter.WriteBrowserNotFoundAsync(stream, ct);
+            var browser404Reason = $"Unsupported web browser request for '{request.Path}' (HTTP 404).";
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Warning,
                 $"Sent HTTP 404 to web browser request for '{request.Path}' (only '/' serves the sourcetable).",
                 username, password));
+            if (remoteAddress is not null)
+            {
+                blocks.RecordFailure(remoteAddress, browser404Reason);
+            }
+
             return;
         }
 
@@ -279,6 +318,11 @@ public sealed class NtripCasterService(
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Mount point", DiagnosticSeverity.Error,
                 $"Sent 404: {auth.Message}", username, password));
+            if (remoteAddress is not null)
+            {
+                blocks.RecordFailure(remoteAddress, $"Mount point '{request.MountPoint}' not found (HTTP 404).");
+            }
+
             return;
         }
 
@@ -288,6 +332,11 @@ public sealed class NtripCasterService(
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Authentication", DiagnosticSeverity.Error,
                 $"Sent 401: {auth.Message}", username, password));
+            if (remoteAddress is not null)
+            {
+                blocks.RecordFailure(remoteAddress, $"Authentication rejected for mount point '{request.MountPoint}' (HTTP 401).");
+            }
+
             return;
         }
 
@@ -305,11 +354,11 @@ public sealed class NtripCasterService(
                 return;
             }
 
-            await HandleBaseAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, userAgent, username, password, ct);
+            await HandleBaseAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, remoteAddress, userAgent, username, password, ct);
         }
         else
         {
-            await HandleRoverAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, userAgent, username, password, ct);
+            await HandleRoverAsync(descriptor, auth.Message, request.Version, read.Leftover, stream, remote, remoteAddress, userAgent, username, password, ct);
         }
     }
 
@@ -324,6 +373,7 @@ public sealed class NtripCasterService(
         byte[] leftover,
         Stream stream,
         string remote,
+        IPAddress? remoteAddress,
         string? userAgent,
         string? username,
         string? password,
@@ -343,6 +393,11 @@ public sealed class NtripCasterService(
                 $"Rejected base push on '{descriptor.Name}': a base is already connected to this mount point.",
                 username, password));
             return;
+        }
+
+        if (remoteAddress is not null)
+        {
+            blocks.RecordSuccess(remoteAddress);
         }
 
         var session = registry.Add(CasterRole.Base, descriptor.Name, remote, userAgent);
@@ -452,6 +507,7 @@ public sealed class NtripCasterService(
         byte[] leftover,
         Stream stream,
         string remote,
+        IPAddress? remoteAddress,
         string? userAgent,
         string? username,
         string? password,
@@ -466,6 +522,11 @@ public sealed class NtripCasterService(
                 $"Rejected rover pull on '{descriptor.Name}': no base is currently connected to this mount point. (Rover pulls must use GET; a base must push with POST, or with 'SOURCE <password> <mountpoint>' for NTRIP v1 servers such as RTKLIB. A base pushing with GET is treated as a rover pull.)",
                 username, password));
             return;
+        }
+
+        if (remoteAddress is not null)
+        {
+            blocks.RecordSuccess(remoteAddress);
         }
 
         var session = registry.Add(CasterRole.Rover, descriptor.Name, remote, userAgent);

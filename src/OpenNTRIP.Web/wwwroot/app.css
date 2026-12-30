@@ -1268,6 +1268,57 @@ code:not(pre > code) {
 .section-actions { display: flex; align-items: center; gap: 0.5rem; }
 
 /* ==========================================================================
+   Block list page specific
+   ========================================================================== */
+
+.block-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.block-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.block-header h1 {
+    margin: 0;
+}
+
+.block-header .badge {
+    padding: 0.375rem 0.75rem;
+}
+
+.block-reason {
+    max-width: 34rem;
+    overflow-wrap: anywhere;
+}
+
+.block-origin {
+    max-width: 18rem;
+    overflow-wrap: anywhere;
+}
+
+.block-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.block-iptables {
+    min-height: 10rem;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    white-space: pre;
+    resize: vertical;
+}
+
+/* ==========================================================================
    Utilities
    ========================================================================== */
 

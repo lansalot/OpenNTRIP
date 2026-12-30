@@ -39,6 +39,7 @@ builder.Services.AddDbContextFactory<CasterDbContext>(options => options.UseSqli
 
 builder.Services.AddSingleton<MountPointAuthenticator>();
 builder.Services.AddSingleton<DiagnosticLog>();
+builder.Services.AddSingleton<BlockService>();
 builder.Services.AddSingleton<CasterRegistry>();
 builder.Services.AddSingleton<NtripCasterService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<NtripCasterService>());
@@ -119,6 +120,8 @@ using (var scope = app.Services.CreateScope())
     await using var db = await dbFactory.CreateDbContextAsync();
     await db.Database.MigrateAsync();
 }
+
+await app.Services.GetRequiredService<BlockService>().InitializeAsync();
 
 if (!app.Environment.IsDevelopment())
 {

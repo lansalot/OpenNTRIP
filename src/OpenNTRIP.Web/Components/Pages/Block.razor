@@ -1,0 +1,249 @@
+@page "/block"
+@implements IDisposable
+@using OpenNTRIP.Web.Data
+@using OpenNTRIP.Web.Services
+@inject BlockService Blocks
+
+<PageTitle>Block list</PageTitle>
+
+<div class="block-page">
+    <header class="block-header">
+        <div>
+            <h1>Block list</h1>
+            <p class="card-subtitle" style="margin-top: 0.35rem; font-size: 0.875rem;">
+                IPs are flagged after @Blocks.FailureThreshold failed connections without a valid NTRIP session within @FormatWindow(Blocks.FailureWindow).
+                Blocked connections are dropped on first connect before any request bytes are read or answered.
+            </p>
+        </div>
+        <span class="badge badge-muted">@_suspicious.Count flagged · @_blocked.Count blocked</span>
+    </header>
+
+    @if (_message is not null)
+    {
+        <div class="alert @(_messageIsError ? "alert-error" : "alert-success")" role="status">@_message</div>
+    }
+
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Suspicious IPs</h2>
+                <p class="card-subtitle">Repeated malformed requests, failed authentication, or unknown mount points. Choose whether to block the IP, block its originating ASN/CIDR, or leave it alone.</p>
+            </div>
+        </div>
+        <div class="card-body" style="padding: 0;">
+            @if (_suspicious.Count == 0)
+            {
+                <div class="empty-state">
+                    <p class="empty-state-title">No IPs are hammering the caster</p>
+                    <p class="empty-state-text">Failed connection attempts are tracked per IP in memory and appear here once the threshold is reached.</p>
+                </div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table block-table">
+                        <thead>
+                            <tr>
+                                <th>IP</th>
+                                <th>Failures</th>
+                                <th>First seen (UTC)</th>
+                                <th>Last seen (UTC)</th>
+                                <th>Reason</th>
+                                <th>Origin ASN / Organization / CIDR</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var entry in _suspicious)
+                            {
+                                <tr>
+                                    <td class="mono">@entry.IpAddress</td>
+                                    <td class="numeric">@entry.FailureCount</td>
+                                    <td class="mono">@entry.FirstSeen.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                    <td class="mono">@entry.LastSeen.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                    <td class="block-reason">@entry.Reason</td>
+                                    <td class="mono block-origin">
+                                        @if (entry.Asn is not null)
+                                        {
+                                            <div>@entry.Asn</div>
+                                        }
+                                        @if (entry.AsnName is not null)
+                                        {
+                                            <div class="text-secondary">@entry.AsnName</div>
+                                        }
+                                        <div>@entry.SuggestedCidr</div>
+                                        @if (!entry.LookupCompleted)
+                                        {
+                                            <div class="text-muted">looking up ASN…</div>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="block-actions">
+                                            <button class="btn btn-secondary btn-sm" @onclick="() => BlockIpAsync(entry)">Block IP</button>
+                                            <button class="btn btn-secondary btn-sm" title="@($"Blocks the announced prefix, or {entry.SuggestedCidr}")" @onclick="() => BlockCidrAsync(entry)">Block ASN/CIDR</button>
+                                            <button class="btn btn-ghost btn-sm" @onclick="() => Leave(entry)">Leave</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Blocked targets</h2>
+                <p class="card-subtitle">Persisted block list. Matching connections are closed immediately without an NTRIP response.</p>
+            </div>
+        </div>
+        <div class="card-body" style="padding: 0;">
+            @if (_blocked.Count == 0)
+            {
+                <div class="empty-state">
+                    <p class="empty-state-title">No blocked IPs or subnets</p>
+                    <p class="empty-state-text">Block an IP or ASN/CIDR from the suspicious list above.</p>
+                </div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table block-table">
+                        <thead>
+                            <tr>
+                                <th>Target</th>
+                                <th>Type</th>
+                                <th>ASN / Organization</th>
+                                <th>Reason</th>
+                                <th>Blocked (UTC)</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var entry in _blocked)
+                            {
+                                <tr>
+                                    <td class="mono">@entry.Target</td>
+                                    <td>
+                                        <span class="badge @(entry.Kind == BlockedTargetKind.Ip ? "badge-danger" : "badge-warning")">
+                                            @(entry.Kind == BlockedTargetKind.Ip ? "IP" : "CIDR")
+                                        </span>
+                                    </td>
+                                    <td class="mono block-origin">
+                                        @if (entry.Asn is not null)
+                                        {
+                                            <div>@entry.Asn</div>
+                                        }
+                                        @if (entry.AsnName is not null)
+                                        {
+                                            <div class="text-secondary">@entry.AsnName</div>
+                                        }
+                                        @if (entry.Asn is null && entry.AsnName is null)
+                                        {
+                                            <span>—</span>
+                                        }
+                                    </td>
+                                    <td class="block-reason">@entry.Reason</td>
+                                    <td class="mono">@entry.BlockedAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                    <td>
+                                        <div class="block-actions">
+                                            <button class="btn btn-danger btn-sm" @onclick="() => UnblockAsync(entry)">Unblock</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">iptables targets</h2>
+                <p class="card-subtitle">All currently blocked IPs and subnets, one per line. Paste a line into <code>iptables -A INPUT -s &lt;target&gt; -j DROP</code> (IPv4) or <code>ip6tables -A INPUT -s &lt;target&gt; -j DROP</code> (IPv6).</p>
+            </div>
+        </div>
+        <div class="card-body">
+            <textarea class="form-control block-iptables" rows="8" readonly aria-label="Blocked IPs and subnets for iptables">@_iptablesText</textarea>
+        </div>
+    </section>
+</div>
+
+@code {
+    private IReadOnlyList<SuspiciousEntry> _suspicious = [];
+    private IReadOnlyList<BlockedTargetEntry> _blocked = [];
+    private string _iptablesText = "";
+    private string? _message;
+    private bool _messageIsError;
+
+    protected override void OnInitialized()
+    {
+        Blocks.Changed += OnBlocksChanged;
+        Refresh();
+    }
+
+    private void OnBlocksChanged()
+    {
+        _ = InvokeAsync(() =>
+        {
+            Refresh();
+            StateHasChanged();
+        });
+    }
+
+    private void Refresh()
+    {
+        _suspicious = Blocks.SnapshotSuspicious();
+        _blocked = Blocks.SnapshotBlocked();
+        _iptablesText = string.Join(Environment.NewLine, _blocked.Select(b => b.Target));
+    }
+
+    private async Task BlockIpAsync(SuspiciousEntry entry) =>
+        await ExecuteAsync(() => Blocks.BlockIpAsync(entry.IpAddress), "Blocked");
+
+    private async Task BlockCidrAsync(SuspiciousEntry entry) =>
+        await ExecuteAsync(() => Blocks.BlockAsnCidrAsync(entry.IpAddress), "Blocked");
+
+    private async Task UnblockAsync(BlockedTargetEntry entry) =>
+        await ExecuteAsync(() => Blocks.UnblockAsync(entry.Id), "Unblocked");
+
+    private async Task ExecuteAsync(Func<Task<string?>> action, string verb)
+    {
+        try
+        {
+            var target = await action();
+            Refresh();
+            Notify(target is null ? "Nothing changed." : $"{verb} {target}.");
+        }
+        catch (Exception ex)
+        {
+            Notify($"Action failed: {ex.Message}", isError: true);
+        }
+    }
+
+    private void Leave(SuspiciousEntry entry)
+    {
+        Blocks.Dismiss(entry.IpAddress);
+        Refresh();
+        Notify($"Ignored {entry.IpAddress} for this session; it remains unblocked.");
+    }
+
+    private void Notify(string message, bool isError = false)
+    {
+        _message = message;
+        _messageIsError = isError;
+    }
+
+    private static string FormatWindow(TimeSpan window) =>
+        window.TotalMinutes >= 1
+            ? $"{window.TotalMinutes:0.#} min"
+            : $"{window.TotalSeconds:0}s";
+
+    public void Dispose() => Blocks.Changed -= OnBlocksChanged;
+}

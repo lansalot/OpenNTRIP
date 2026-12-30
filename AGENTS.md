@@ -20,8 +20,9 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 - `src/OpenNTRIP.Web/Services/MountPointAuthenticator.cs` + `MountPointPasswords.cs` — mount point lookup, password hashing/verification. Every mount point has its own password; there is no global fallback. Auth failures return an operator-facing `Message` naming the received password.
 - `src/OpenNTRIP.Web/Services/DiagnosticLog.cs` — bounded in-memory ring buffer (500 entries) of NTRIP connection events, rendered on the Home page (`/`, panel "Connection diagnostics"). Entries carry failure reasons, the received Basic username/password in plain text, and the raw request header block. Keep them in memory only: never pass passwords to `ILogger`, disk, or the NTRIP wire.
 - `src/OpenNTRIP.Web/Services/CasterRegistry.cs` — in-memory live sessions for the map; nothing here is persisted.
-- `src/OpenNTRIP.Web/Data/` — `CasterDbContext`, `MountPoint`, `Migrations/`.
-- `src/OpenNTRIP.Web/Components/Pages/MountPoints.razor` (`/mountpoints`) and `Map.razor` (`/map`); Leaflet is loaded from unpkg CDN in `App.razor` and driven by `wwwroot/js/casterMap.js`.
+- `src/OpenNTRIP.Web/Services/BlockService.cs` — per-IP failed-connection tracking (`Blocking:FailureThreshold`, default 5, in `Blocking:FailureWindowMinutes`, default 10), suspicious-IP list, and persistent block list (`BlockedTargets` table). `AsnLookup.cs` resolves origin ASN, organization/name and announced prefix via ip.guide HTTP best-effort, falling back to Team Cymru DNS (no org name) and then a /24 or /48 fallback. `NtripCasterService` checks `BlockService.Match` on first connect before reading request bytes and drops matching connections without an NTRIP response. Blocked entries store the operator-facing reason; unblocking deletes the row.
+- `src/OpenNTRIP.Web/Data/` — `CasterDbContext`, `MountPoint`, `BlockedTarget`, `Migrations/`.
+- `src/OpenNTRIP.Web/Components/Pages/MountPoints.razor` (`/mountpoints`), `Map.razor` (`/map`) and `Block.razor` (`/block`); Leaflet is loaded from unpkg CDN in `App.razor` and driven by `wwwroot/js/casterMap.js`. The Block page offers Block IP, Block ASN/CIDR, Leave, Unblock and a readonly textarea of all blocked targets for iptables/ip6tables.
 - `tests/OpenNTRIP.Tests` — xUnit v2. No HTTP or TCP integration tests exist yet.
 
 ## NTRIP behaviour
@@ -36,7 +37,7 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 - Sourcetable has `STR` lines only (no `CAS`/`NET` records), ends with `ENDSOURCETABLE`, lists only mount points with a base currently connected/broadcasting (not merely registered), and `Sourcetable.FormatRecord` strips `;` and newlines from field values.
 - Map positions: bases use configured lat/lon, or RTCM 1005/1006 coordinates from the base stream when configured coordinates are unset or `UseStreamPosition` is enabled; rovers appear only after their GGA is parsed (any mount point). The map is admin UI only and must never leak into NTRIP responses or the sourcetable.
 - Request header reads time out after 10 seconds (`NtripCasterService.RequestHeaderTimeout`); `NtripRequestParser.ReadWithErrorAsync` returns the raw text received so far plus a failure reason (empty connection, incomplete headers, oversized headers, invalid request line, timeout).
-- `CasterRegistry.Changed` and `DiagnosticLog.Changed` fire on TCP threads. Blazor subscribers must marshal with `InvokeAsync` and must not call `casterMap.render` before `casterMap.init` has run in `OnAfterRenderAsync`.
+- `CasterRegistry.Changed`, `DiagnosticLog.Changed` and `BlockService.Changed` fire on TCP threads. Blazor subscribers must marshal with `InvokeAsync` and must not call `casterMap.render` before `casterMap.init` has run in `OnAfterRenderAsync`.
 - Blazor pages inject `IDbContextFactory<CasterDbContext>` and create short-lived contexts; do not switch to a scoped `DbContext` (circuits are long-lived and EF contexts are not thread-safe).
 
 ## TLS / ACME
