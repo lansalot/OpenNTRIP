@@ -107,6 +107,7 @@
     protected override async Task OnInitializedAsync()
     {
         Registry.Changed += OnRegistryChanged;
+        Registry.MountPointsChanged += OnMountPointsChanged;
         _sessions = [.. Registry.Snapshot()];
         await LoadMountPointsAsync();
         ApplyFilter();
@@ -138,6 +139,20 @@
         {
             _sessions = [.. Registry.Snapshot()];
             ApplyFilter();
+            if (_mapReady)
+            {
+                await PushMarkersAsync();
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void OnMountPointsChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadMountPointsAsync();
             if (_mapReady)
             {
                 await PushMarkersAsync();
@@ -215,6 +230,7 @@
     public async ValueTask DisposeAsync()
     {
         Registry.Changed -= OnRegistryChanged;
+        Registry.MountPointsChanged -= OnMountPointsChanged;
 
         if (!_mapReady)
         {

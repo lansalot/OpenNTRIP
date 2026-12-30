@@ -306,13 +306,11 @@ public sealed class NtripCasterService(
         string? password,
         CancellationToken ct)
     {
-        // Configured coordinates are ignored when the mount point is set to show the stream position.
-        var configuredPosition = !descriptor.UseStreamPosition
-            && descriptor.Latitude is { } latitude
+        var configuredPosition = descriptor.Latitude is { } latitude
             && descriptor.Longitude is { } longitude
             ? new GnssPosition(latitude, longitude)
             : (GnssPosition?)null;
-        var connection = new ConnectedBase(descriptor.Name, configuredPosition);
+        var connection = new ConnectedBase(descriptor.Name, configuredPosition, descriptor.UseStreamPosition);
 
         if (!_bases.TryAdd(descriptor.Name, connection))
         {
@@ -325,28 +323,19 @@ public sealed class NtripCasterService(
         }
 
         var session = registry.Add(CasterRole.Base, descriptor.Name, remote, userAgent);
-        if (configuredPosition is { } initialPosition)
+        connection.SessionId = session.Id;
+        if (connection.Position is { } initialPosition)
         {
             registry.UpdatePosition(session.Id, initialPosition);
         }
 
-        // When the mount point has no configured coordinates or is configured to use the stream
-        // position, learn the base position from RTCM 1005/1006 station coordinates in the
-        // correction stream.
-        Rtcm3StationPositionParser? stationParser = configuredPosition is null ? new() : null;
-
+        // Always scan the stream for RTCM 1005/1006 station coordinates so switching the mount
+        // point to the stream position takes effect immediately for the live connection.
         void ObserveStreamPosition(ReadOnlySpan<byte> data)
         {
-            if (stationParser is null)
+            if (connection.ObserveStream(data, out var position))
             {
-                return;
-            }
-
-            if (stationParser.TryAppend(data, out var streamPosition))
-            {
-                connection.Position = streamPosition;
-                registry.UpdatePosition(session.Id, streamPosition);
-                stationParser = null;
+                registry.UpdatePosition(session.Id, position);
             }
         }
         diagnostics.Add(new DiagnosticEntry(
@@ -390,6 +379,27 @@ public sealed class NtripCasterService(
             _bases.TryRemove(descriptor.Name, out _);
             registry.Remove(session.Id);
         }
+    }
+
+    /// <summary>
+    /// Applies edited mount point coordinates or a <c>UseStreamPosition</c> change to a currently
+    /// connected base without requiring it to reconnect, and notifies pages that mount point data changed.
+    /// </summary>
+    public void ApplyMountPointConfig(string mountPointName, double? latitude, double? longitude, bool useStreamPosition)
+    {
+        if (_bases.TryGetValue(mountPointName, out var connection))
+        {
+            var configuredPosition = latitude is { } lat && longitude is { } lon
+                ? new GnssPosition(lat, lon)
+                : (GnssPosition?)null;
+            connection.UpdateConfig(configuredPosition, useStreamPosition);
+            if (connection.SessionId != Guid.Empty)
+            {
+                registry.UpdatePosition(connection.SessionId, connection.Position);
+            }
+        }
+
+        registry.NotifyMountPointsChanged();
     }
 
     private async Task BroadcastAsync(ConnectedBase connection, ReadOnlyMemory<byte> payload, CancellationToken ct)
@@ -602,11 +612,72 @@ public sealed class NtripCasterService(
         return builder.ToString();
     }
 
-    private sealed class ConnectedBase(string mountPoint, GnssPosition? position)
+    private sealed class ConnectedBase
     {
-        public string MountPoint { get; } = mountPoint;
-        public GnssPosition? Position { get; set; } = position;
+        private readonly object _gate = new();
+        private readonly Rtcm3StationPositionParser _stationParser = new();
+        private GnssPosition? _configuredPosition;
+        private bool _useStreamPosition;
+        private GnssPosition? _streamPosition;
+        private GnssPosition? _position;
+
+        public ConnectedBase(string mountPoint, GnssPosition? configuredPosition, bool useStreamPosition)
+        {
+            MountPoint = mountPoint;
+            _configuredPosition = configuredPosition;
+            _useStreamPosition = useStreamPosition;
+            _position = useStreamPosition ? null : configuredPosition;
+        }
+
+        public string MountPoint { get; }
+        public Guid SessionId { get; set; }
         public ConcurrentDictionary<Guid, RoverConnection> Rovers { get; } = new();
+
+        public GnssPosition? Position
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _position;
+                }
+            }
+        }
+
+        public void UpdateConfig(GnssPosition? configuredPosition, bool useStreamPosition)
+        {
+            lock (_gate)
+            {
+                _configuredPosition = configuredPosition;
+                _useStreamPosition = useStreamPosition;
+                _position = useStreamPosition ? _streamPosition : configuredPosition;
+            }
+        }
+
+        /// <summary>Feeds stream bytes to the RTCM parser. Returns true when the displayed position changed.</summary>
+        public bool ObserveStream(ReadOnlySpan<byte> data, out GnssPosition? position)
+        {
+            lock (_gate)
+            {
+                if (!_stationParser.TryAppend(data, out var parsed))
+                {
+                    position = _position;
+                    return false;
+                }
+
+                _streamPosition = parsed;
+                if (!_useStreamPosition)
+                {
+                    position = _position;
+                    return false;
+                }
+
+                var changed = _position != parsed;
+                _position = parsed;
+                position = parsed;
+                return changed;
+            }
+        }
     }
 
     private sealed class RoverConnection(Stream stream, NtripVersion version)

@@ -4,6 +4,8 @@
 @using OpenNTRIP.Web.Data
 @using OpenNTRIP.Web.Services
 @inject IDbContextFactory<CasterDbContext> DbFactory
+@inject NtripCasterService Caster
+@inject CasterRegistry Registry
 
 <PageTitle>Mount points</PageTitle>
 
@@ -369,6 +371,7 @@
             UseStreamPosition = _newUseStreamPosition,
         });
         await db.SaveChangesAsync();
+        Registry.NotifyMountPointsChanged();
 
         Notify($"Registered '{name}'.");
         _newName = "";
@@ -448,6 +451,7 @@
             return;
         }
 
+        var previousName = entity.Name;
         entity.Name = name;
         if (!string.IsNullOrWhiteSpace(_editPassword))
         {
@@ -459,6 +463,8 @@
         entity.SelectNearestBase = _editNearest;
         entity.UseStreamPosition = _editUseStreamPosition;
         await db.SaveChangesAsync();
+        // Live bases are keyed by the name they connected with; apply coordinates to the existing session.
+        Caster.ApplyMountPointConfig(previousName, entity.Latitude, entity.Longitude, entity.UseStreamPosition);
 
         _editingId = null;
         _editError = null;
@@ -470,6 +476,7 @@
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         await db.MountPoints.Where(m => m.Id == id).ExecuteDeleteAsync();
+        Registry.NotifyMountPointsChanged();
         Notify("Deleted.");
         await LoadAsync();
     }
@@ -693,6 +700,7 @@
             }
 
             await db.SaveChangesAsync();
+            Registry.NotifyMountPointsChanged();
 
             Notify($"Imported {imported} mount point(s). Skipped {skipped} existing.");
             _csvPreview = null;

@@ -35,6 +35,9 @@ public sealed class CasterRegistry
 
     public event Action? Changed;
 
+    /// <summary>Fires when mount point configuration changes so pages such as the map can reload it.</summary>
+    public event Action? MountPointsChanged;
+
     public CasterSession Add(CasterRole role, string mountPoint, string remoteAddress, string? userAgent = null)
     {
         var session = new CasterSession
@@ -57,7 +60,7 @@ public sealed class CasterRegistry
         }
     }
 
-    public void UpdatePosition(Guid id, GnssPosition position)
+    public void UpdatePosition(Guid id, GnssPosition? position)
     {
         if (_sessions.TryGetValue(id, out var session))
         {
@@ -65,6 +68,8 @@ public sealed class CasterRegistry
             RaiseChanged();
         }
     }
+
+    public void NotifyMountPointsChanged() => MountPointsChanged?.Invoke();
 
     public IReadOnlyList<CasterSession> Snapshot() =>
     [
