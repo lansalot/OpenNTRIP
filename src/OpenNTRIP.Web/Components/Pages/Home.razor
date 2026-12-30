@@ -104,7 +104,16 @@
                                     <td>
                                         <span class="badge @($"badge-{entry.Severity.ToString().ToLowerInvariant()}")">@entry.Severity</span>
                                     </td>
-                                    <td>@entry.Message</td>
+                                    <td>
+                                        @entry.Message
+                                        @if (entry.RawRequest is not null && entry.Severity == DiagnosticSeverity.Error)
+                                        {
+                                            <details class="diag-raw">
+                                                <summary>Raw header block</summary>
+                                                <pre>@entry.RawRequest</pre>
+                                            </details>
+                                        }
+                                    </td>
                                 </tr>
                             }
                         </tbody>

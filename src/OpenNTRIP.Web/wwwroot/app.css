@@ -886,6 +886,25 @@ code:not(pre > code) {
     font-size: 0.75rem;
 }
 
+.diag-raw {
+    margin-top: 0.4rem;
+    font-size: 0.75rem;
+}
+
+.diag-raw summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.diag-raw pre {
+    margin-top: 0.35rem;
+    padding: 0.5rem;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-primary);
+    border-radius: 4px;
+}
+
 .sev-error td { background: rgba(248, 81, 73, 0.08); }
 .sev-warning td { background: rgba(210, 153, 34, 0.08); }
 .sev-success td { background: rgba(63, 185, 80, 0.08); }

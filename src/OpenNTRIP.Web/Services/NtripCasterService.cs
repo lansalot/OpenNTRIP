@@ -144,6 +144,7 @@ public sealed class NtripCasterService(
         using (client)
         {
             var remote = client.Client.RemoteEndPoint?.ToString() ?? "unknown";
+            string? rawHeader = null;
             try
             {
                 client.NoDelay = true;
@@ -154,6 +155,7 @@ public sealed class NtripCasterService(
                 using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 headerCts.CancelAfter(RequestHeaderTimeout);
                 var outcome = await NtripRequestParser.ReadWithErrorAsync(stream, headerCts.Token);
+                rawHeader = outcome.RawHeaderText;
 
                 if (outcome.Result is null)
                 {
@@ -184,7 +186,8 @@ public sealed class NtripCasterService(
                 logger.LogError(ex, "NTRIP connection from {Remote} failed", remote);
                 diagnostics.Add(new DiagnosticEntry(
                     DateTimeOffset.UtcNow, remote, "Connection", DiagnosticSeverity.Error,
-                    $"Unhandled error while handling the connection: {ex.GetType().Name}: {ex.Message}"));
+                    $"Unhandled error while handling the connection: {ex.GetType().Name}: {ex.Message}",
+                    RawRequest: rawHeader is null ? null : Printable(rawHeader)));
             }
         }
     }
