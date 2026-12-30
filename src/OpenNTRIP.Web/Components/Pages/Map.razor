@@ -176,19 +176,22 @@
 
         var markers = new List<object>();
 
-        // All registered mount points with coordinates (blue)
-        foreach (var mp in _mountPoints)
+        // All registered mount points with coordinates (blue), only when bases are shown
+        if (_showBases)
         {
-            var isActiveBase = activeBaseMountPoints.Contains(mp.Name);
-            markers.Add(new
+            foreach (var mp in _mountPoints)
             {
-                type = "mountpoint",
-                mountPoint = mp.Name,
-                latitude = mp.Latitude!.Value,
-                longitude = mp.Longitude!.Value,
-                label = $"Mount point · {mp.Name}",
-                isActiveBase = isActiveBase,
-            });
+                var isActiveBase = activeBaseMountPoints.Contains(mp.Name);
+                markers.Add(new
+                {
+                    type = "mountpoint",
+                    mountPoint = mp.Name,
+                    latitude = mp.Latitude!.Value,
+                    longitude = mp.Longitude!.Value,
+                    label = $"Mount point · {mp.Name}",
+                    isActiveBase = isActiveBase,
+                });
+            }
         }
 
         // Active sessions (bases with position override mount point, rovers as separate markers)
