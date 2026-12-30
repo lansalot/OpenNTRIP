@@ -13,6 +13,7 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 
 ## Layout
 
+- web page root is at `src\OpenNTRIP.Web\wwwroot`, style sheet at `src\OpenNTRIP.Web\wwwroot\app.css`
 - `src/OpenNTRIP.Core` — protocol logic, no ASP.NET/EF references: `Ntrip/NtripRequestParser`, `Ntrip/NtripResponseWriter`, `Ntrip/Sourcetable`, `Ntrip/GgaParser`, `Casting/NearestBaseSelector`. Put protocol rules here and cover them with unit tests.
 - `src/OpenNTRIP.Web/Program.cs` — composition root: Blazor Server, EF Core SQLite, Kestrel 443 (LettuceEncrypt) + 80 (ACME), `NtripCasterService` hosted service.
 - `src/OpenNTRIP.Web/Services/NtripCasterService.cs` — `BackgroundService` owning the raw `TcpListener` on 2101 and all NTRIP connection handling.
