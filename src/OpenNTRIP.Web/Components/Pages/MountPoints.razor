@@ -530,7 +530,7 @@
         var rows = new List<CsvRow>();
         string? line;
         int lineNum = 1;
-        while ((line = reader.ReadLine()) != null)
+        while ((line = await reader.ReadLineAsync()) != null)
         {
             lineNum++;
             if (string.IsNullOrWhiteSpace(line))
