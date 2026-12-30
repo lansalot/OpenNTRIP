@@ -40,16 +40,10 @@ public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> d
             .SingleOrDefaultAsync(m => m.Name == mountPointName, cancellationToken);
         if (entity is null)
         {
-            var registered = await db.MountPoints.AsNoTracking()
-                .Select(m => m.Name)
-                .ToListAsync(cancellationToken);
-            var caseMatch = registered.FirstOrDefault(n => string.Equals(n, mountPointName, StringComparison.OrdinalIgnoreCase));
-            var message = caseMatch is not null
-                ? $"Mount point '{mountPointName}' not found. Mount point names are case-sensitive; did you mean '{caseMatch}'?"
-                : registered.Count == 0
-                    ? $"Mount point '{mountPointName}' not found. No mount points are registered yet."
-                    : $"Mount point '{mountPointName}' not found. Registered mount points: {string.Join(", ", registered.Order(StringComparer.Ordinal))}.";
-            return new MountPointAuthResult(MountPointAccess.NotFound, null, message);
+            return new MountPointAuthResult(
+                MountPointAccess.NotFound,
+                null,
+                $"Mount point '{mountPointName}' not found.");
         }
 
         var descriptor = new MountPointDescriptor(
