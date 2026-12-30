@@ -601,17 +601,20 @@ public sealed class NtripCasterService(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var mountPoints = await db.MountPoints.AsNoTracking().OrderBy(m => m.Name).ToListAsync(ct);
-        return Sourcetable.Build(mountPoints.Select(m => new SourcetableRecord
-        {
-            MountPoint = m.Name,
-            Identifier = m.Identifier,
-            Format = m.Format,
-            Latitude = m.Latitude,
-            Longitude = m.Longitude,
-            Country = m.Country,
-            Region = m.Region,
-            City = m.City,
-        }));
+        return Sourcetable.Build(
+            mountPoints
+                .Where(m => _bases.ContainsKey(m.Name))
+                .Select(m => new SourcetableRecord
+                {
+                    MountPoint = m.Name,
+                    Identifier = m.Identifier,
+                    Format = m.Format,
+                    Latitude = m.Latitude,
+                    Longitude = m.Longitude,
+                    Country = m.Country,
+                    Region = m.Region,
+                    City = m.City,
+                }));
     }
 
     /// <summary>Replaces control characters other than CR/LF/TAB so raw TLS/garbage bytes are readable in the panel.</summary>
