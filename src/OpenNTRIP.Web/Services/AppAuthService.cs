@@ -15,7 +15,8 @@ public sealed class AppAuthService
 
     public AppAuthService(IConfiguration configuration)
     {
-        var password = configuration["App:Password"];
+        // Trim so CRLF line endings or trailing spaces from .env files don't break sign-in.
+        var password = configuration["App:Password"]?.Trim();
         _passwordHash = string.IsNullOrWhiteSpace(password) ? string.Empty : Hash(password);
     }
 

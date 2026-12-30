@@ -92,6 +92,16 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 
 var app = builder.Build();
 
+var appAuth = app.Services.GetRequiredService<AppAuthService>();
+if (appAuth.IsConfigured)
+{
+    app.Logger.LogInformation("Management UI password sign-in is enabled.");
+}
+else
+{
+    app.Logger.LogWarning("App:Password is not configured (set App__Password in .env or configuration); management UI sign-in will reject every password.");
+}
+
 using (var scope = app.Services.CreateScope())
 {
     var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<CasterDbContext>>();

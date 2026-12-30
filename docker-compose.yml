@@ -26,6 +26,8 @@ services:
       Management__HttpsPort: ${Management__HttpsPort:-8443}
       Management__HttpAddress: ${Management__HttpAddress:-127.0.0.1}
       Management__HttpPort: ${Management__HttpPort:-8080}
+      # Management UI sign-in password; set App__Password in .env (no default).
+      App__Password: ${App__Password:-}
 
     volumes:
       - opentrip-data:/data
