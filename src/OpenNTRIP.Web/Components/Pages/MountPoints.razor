@@ -1,5 +1,6 @@
 @page "/mountpoints"
 @using Microsoft.EntityFrameworkCore
+@using Microsoft.AspNetCore.Components.Forms
 @using OpenNTRIP.Web.Data
 @using OpenNTRIP.Web.Services
 @inject IDbContextFactory<CasterDbContext> DbFactory
@@ -150,6 +151,74 @@
             <div class="mp-actions">
                 <button class="mp-primary" @onclick="AddAsync">Register mount point</button>
             </div>
+        </div>
+    </section>
+
+    <section class="mp-card">
+        <div class="mp-card-head">
+            <h2>Bulk import from CSV</h2>
+        </div>
+
+        <div class="mp-form">
+            <div class="mp-form-grid">
+                <label class="mp-field mp-field-full">
+                    <span>CSV file</span>
+                    <InputFile OnChange="OnCsvSelected" accept=".csv" class="mp-file-input" />
+                    <small>Columns: Name,Password,Latitude,Longitude,SelectNearestBase,UseStreamPosition,Format,Identifier,Country,Region,City</small>
+                </label>
+            </div>
+
+            @if (_csvPreview is not null)
+            {
+                <div class="mp-csv-preview">
+                    <h3>Preview (@_csvPreview.Count rows)</h3>
+                    <div class="mp-table-wrap">
+                        <table class="mp-table">
+                            <thead>
+                                <tr>
+                                    <th>Name</th>
+                                    <th>Password</th>
+                                    <th>Lat</th>
+                                    <th>Lon</th>
+                                    <th>Virtual</th>
+                                    <th>Stream pos</th>
+                                    <th>Format</th>
+                                    <th>Identifier</th>
+                                    <th>Country</th>
+                                    <th>Region</th>
+                                    <th>City</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in _csvPreview.Take(20))
+                                {
+                                    <tr>
+                                        <td>@row.Name</td>
+                                        <td>@row.Password</td>
+                                        <td>@(row.Latitude?.ToString() ?? "")</td>
+                                        <td>@(row.Longitude?.ToString() ?? "")</td>
+                                        <td>@(row.SelectNearestBase ? "Yes" : "No")</td>
+                                        <td>@(row.UseStreamPosition ? "Yes" : "No")</td>
+                                        <td>@row.Format</td>
+                                        <td>@row.Identifier</td>
+                                        <td>@row.Country</td>
+                                        <td>@row.Region</td>
+                                        <td>@row.City</td>
+                                    </tr>
+                                }
+                                @if (_csvPreview.Count > 20)
+                                {
+                                    <tr><td colspan="11" class="mp-sub">... and @(_csvPreview.Count - 20) more rows</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="mp-actions">
+                        <button class="mp-primary" @onclick="ImportCsvAsync" disabled="@_importing">@(_importing ? "Importing..." : "Import")</button>
+                        <button class="mp-ghost" @onclick="ClearCsv">Cancel</button>
+                    </div>
+                </div>
+            }
         </div>
     </section>
 
@@ -398,5 +467,227 @@
         await db.MountPoints.Where(m => m.Id == id).ExecuteDeleteAsync();
         Notify("Deleted.");
         await LoadAsync();
+    }
+
+    private sealed record CsvRow(
+        string Name,
+        string Password,
+        double? Latitude,
+        double? Longitude,
+        bool SelectNearestBase,
+        bool UseStreamPosition,
+        string Format,
+        string Identifier,
+        string Country,
+        string Region,
+        string City
+    );
+
+    private List<CsvRow>? _csvPreview;
+    private bool _importing;
+
+    private void OnCsvSelected(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file is null)
+        {
+            return;
+        }
+
+        _csvPreview = null;
+        _message = null;
+
+        var stream = file.OpenReadStream(maxAllowedSize: 1_000_000);
+        using var reader = new System.IO.StreamReader(stream);
+        var header = reader.ReadLine();
+        if (string.IsNullOrWhiteSpace(header))
+        {
+            Notify("CSV file is empty.", isError: true);
+            return;
+        }
+
+        var headers = header.Split(',').Select(h => h.Trim().Trim('"')).ToArray();
+        var nameIdx = Array.IndexOf(headers, "Name");
+        var passIdx = Array.IndexOf(headers, "Password");
+        var latIdx = Array.IndexOf(headers, "Latitude");
+        var lonIdx = Array.IndexOf(headers, "Longitude");
+        var nearestIdx = Array.IndexOf(headers, "SelectNearestBase");
+        var streamIdx = Array.IndexOf(headers, "UseStreamPosition");
+        var formatIdx = Array.IndexOf(headers, "Format");
+        var identIdx = Array.IndexOf(headers, "Identifier");
+        var countryIdx = Array.IndexOf(headers, "Country");
+        var regionIdx = Array.IndexOf(headers, "Region");
+        var cityIdx = Array.IndexOf(headers, "City");
+
+        if (nameIdx < 0 || passIdx < 0)
+        {
+            Notify("CSV must contain 'Name' and 'Password' columns.", isError: true);
+            return;
+        }
+
+        var rows = new List<CsvRow>();
+        string? line;
+        int lineNum = 1;
+        while ((line = reader.ReadLine()) != null)
+        {
+            lineNum++;
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            var fields = ParseCsvLine(line);
+            if (fields.Length <= Math.Max(nameIdx, passIdx))
+            {
+                Notify($"Line {lineNum}: not enough columns.", isError: true);
+                return;
+            }
+
+            var name = GetField(fields, nameIdx).Trim().Trim('/');
+            var password = GetField(fields, passIdx);
+            if (name.Length == 0 || string.IsNullOrWhiteSpace(password))
+            {
+                Notify($"Line {lineNum}: Name and Password are required.", isError: true);
+                return;
+            }
+
+            double? lat = null;
+            if (latIdx >= 0 && double.TryParse(GetField(fields, latIdx), out var latVal))
+            {
+                lat = latVal;
+            }
+
+            double? lon = null;
+            if (lonIdx >= 0 && double.TryParse(GetField(fields, lonIdx), out var lonVal))
+            {
+                lon = lonVal;
+            }
+
+            var nearest = nearestIdx >= 0 && bool.TryParse(GetField(fields, nearestIdx), out var n) && n;
+            var useStream = streamIdx >= 0 && bool.TryParse(GetField(fields, streamIdx), out var s) && s;
+
+            if (!useStream && lat is < -90 or > 90)
+            {
+                Notify($"Line {lineNum}: Latitude must be between -90 and 90.", isError: true);
+                return;
+            }
+            if (!useStream && lon is < -180 or > 180)
+            {
+                Notify($"Line {lineNum}: Longitude must be between -180 and 180.", isError: true);
+                return;
+            }
+
+            var format = formatIdx >= 0 ? GetField(fields, formatIdx) : "RTCM 3.3";
+            if (string.IsNullOrWhiteSpace(format)) format = "RTCM 3.3";
+
+            var ident = identIdx >= 0 ? GetField(fields, identIdx) : "";
+            var country = countryIdx >= 0 ? GetField(fields, countryIdx) : "";
+            var region = regionIdx >= 0 ? GetField(fields, regionIdx) : "";
+            var city = cityIdx >= 0 ? GetField(fields, cityIdx) : "";
+
+            rows.Add(new CsvRow(name, password, lat, lon, nearest, useStream, format, ident, country, region, city));
+        }
+
+        _csvPreview = rows;
+        Notify($"Parsed {rows.Count} mount points. Review and click Import.");
+    }
+
+    private static string[] ParseCsvLine(string line)
+    {
+        var result = new List<string>();
+        var current = new System.Text.StringBuilder();
+        bool inQuotes = false;
+        for (int i = 0; i < line.Length; i++)
+        {
+            char c = line[i];
+            if (c == '"')
+            {
+                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+                {
+                    current.Append('"');
+                    i++;
+                }
+                else
+                {
+                    inQuotes = !inQuotes;
+                }
+            }
+            else if (c == ',' && !inQuotes)
+            {
+                result.Add(current.ToString());
+                current.Clear();
+            }
+            else
+            {
+                current.Append(c);
+            }
+        }
+        result.Add(current.ToString());
+        return result.ToArray();
+    }
+
+    private static string GetField(string[] fields, int idx) => idx >= 0 && idx < fields.Length ? fields[idx] : "";
+
+    private void ClearCsv()
+    {
+        _csvPreview = null;
+        _message = null;
+    }
+
+    private async Task ImportCsvAsync()
+    {
+        if (_csvPreview is null || _csvPreview.Count == 0)
+        {
+            return;
+        }
+
+        _importing = true;
+        _message = null;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            int imported = 0;
+            int skipped = 0;
+
+            foreach (var row in _csvPreview)
+            {
+                if (await db.MountPoints.AnyAsync(m => m.Name == row.Name))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                db.MountPoints.Add(new MountPoint
+                {
+                    Name = row.Name,
+                    PasswordHash = MountPointPasswords.Hash(row.Password),
+                    Latitude = row.UseStreamPosition ? null : row.Latitude,
+                    Longitude = row.UseStreamPosition ? null : row.Longitude,
+                    SelectNearestBase = row.SelectNearestBase,
+                    UseStreamPosition = row.UseStreamPosition,
+                    Format = row.Format,
+                    Identifier = row.Identifier,
+                    Country = row.Country,
+                    Region = row.Region,
+                    City = row.City,
+                });
+                imported++;
+            }
+
+            await db.SaveChangesAsync();
+
+            Notify($"Imported {imported} mount point(s). Skipped {skipped} existing.");
+            _csvPreview = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Notify($"Import failed: {ex.Message}", isError: true);
+        }
+        finally
+        {
+            _importing = false;
+        }
     }
 }
