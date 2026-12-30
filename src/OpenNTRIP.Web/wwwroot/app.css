@@ -1120,6 +1120,28 @@ code:not(pre > code) {
     font-size: 0.875rem;
     font-weight: 600;
 }
+.mp-csv-preview .mp-table-wrap {
+    border: 1px solid var(--border-primary);
+    border-radius: var(--radius-md);
+    background: var(--bg-tertiary);
+}
+.mp-csv-preview .mp-table {
+    color: var(--text-primary);
+}
+.mp-csv-preview .mp-table thead th {
+    background: var(--bg-secondary);
+    color: var(--text-muted);
+    border-bottom: 2px solid var(--border-primary);
+}
+.mp-csv-preview .mp-table tbody td {
+    border-bottom: 1px solid var(--border-primary);
+}
+.mp-csv-preview .mp-table tbody tr:hover {
+    background: var(--bg-hover);
+}
+.mp-csv-preview .mp-table tbody tr:last-child td {
+    border-bottom: none;
+}
 
 /* ==========================================================================
    Home page specific
