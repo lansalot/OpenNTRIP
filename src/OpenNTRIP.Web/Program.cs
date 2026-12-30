@@ -118,6 +118,7 @@ using (var scope = app.Services.CreateScope())
 {
     var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<CasterDbContext>>();
     await using var db = await dbFactory.CreateDbContextAsync();
+    await BlockedTargetSchemaRepair.RepairAsync(db);
     await db.Database.MigrateAsync();
 }
 
