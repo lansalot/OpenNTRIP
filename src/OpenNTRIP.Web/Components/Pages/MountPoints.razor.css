@@ -13,6 +13,7 @@
     justify-content: space-between;
     gap: 1rem;
     flex-wrap: wrap;
+    color: white;
 }
 
     .mp-header h1 {
