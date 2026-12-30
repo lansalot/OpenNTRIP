@@ -10,12 +10,12 @@
 **/*.key
 
 # Build outputs and IDE/tooling state
-**/bin/
-**/obj/
-**/.vs/
-**/.vscode/
-**/.idea/
-**/.git/
+**/bin
+**/obj
+**/.vs
+**/.vscode
+**/.idea
+**/.git
 **/*.user
 **/*.suo
 

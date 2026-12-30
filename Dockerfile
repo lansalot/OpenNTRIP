@@ -8,11 +8,12 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 
 COPY global.json ./
-COPY src/OpenNTRIP.Core/OpenNTRIP.Core.csproj src/OpenNTRIP.Core/
-COPY src/OpenNTRIP.Web/OpenNTRIP.Web.csproj src/OpenNTRIP.Web/
+COPY src/ src/
+
+# Drop any host-generated bin/obj (e.g. Windows NuGet asset files) that survived the build context.
+RUN find src -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +
 RUN dotnet restore src/OpenNTRIP.Web/OpenNTRIP.Web.csproj
 
-COPY src/ src/
 RUN dotnet publish src/OpenNTRIP.Web/OpenNTRIP.Web.csproj \
         --configuration Release \
         --output /publish \
