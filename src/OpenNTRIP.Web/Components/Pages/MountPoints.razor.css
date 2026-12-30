@@ -20,7 +20,7 @@
         margin: 0;
         font-size: 1.75rem;
         letter-spacing: -0.02em;
-        color: #0f172a;
+        color: var(--text-primary);
     }
 
 .mp-subtitle {
