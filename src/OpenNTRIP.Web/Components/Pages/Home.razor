@@ -52,62 +52,102 @@
         }
         else
         {
+            var visible = VisibleEntries();
             <div class="section-header">
-                <span class="text-muted">@_entries.Count @(_entries.Count == 1 ? "entry" : "entries")</span>
+                <span class="text-muted">@visible.Count shown of @_entries.Count @(_entries.Count == 1 ? "entry" : "entries")</span>
                 <button class="btn btn-secondary btn-sm" @onclick="Clear">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                     Clear log
                 </button>
             </div>
 
-            <div class="table-wrap">
-                <table class="diag-table">
-                    <thead>
-                        <tr>
-                            <th>Time (UTC)</th>
-                            <th>Remote</th>
-                            <th>Event</th>
-                            <th>Outcome</th>
-                            <th>Message</th>
-                            <th>Username</th>
-                            <th>Password</th>
-                            <th>Raw request</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var entry in _entries)
-                        {
-                            <tr class="sev-@entry.Severity.ToString().ToLowerInvariant()">
-                                <td class="mono">@entry.Timestamp.UtcDateTime.ToString("HH:mm:ss")</td>
-                                <td class="mono">@entry.RemoteAddress</td>
-                                <td>@entry.Event</td>
-                                <td>
-                                    <span class="badge @($"badge-{entry.Severity.ToString().ToLowerInvariant()}")">@entry.Severity</span>
-                                </td>
-                                <td>@entry.Message</td>
-                                <td class="mono">@(entry.Username ?? "—")</td>
-                                <td class="mono">@(entry.Password ?? "—")</td>
-                                <td>
-                                    @if (entry.RawRequest is not null)
-                                    {
-                                        <details>
-                                            <summary class="text-secondary" style="cursor: pointer;">Show</summary>
-                                            <pre>@entry.RawRequest</pre>
-                                        </details>
-                                    }
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+            <div class="diag-filter" role="group" aria-label="Show outcomes">
+                <span class="diag-filter-label">Show:</span>
+                @foreach (var severity in Enum.GetValues<DiagnosticSeverity>())
+                {
+                    var cls = severity.ToString().ToLowerInvariant();
+                    var shown = _shown.Contains(severity);
+                    <label class="@(shown ? null : "is-off")">
+                        <input type="checkbox" class="form-check-input" checked="@shown" @onchange="e => SetShown(severity, e.Value is true)" />
+                        <span class="badge @($"badge-{cls}")">@severity</span>
+                    </label>
+                }
             </div>
+
+            @if (visible.Count == 0)
+            {
+                <div class="empty-state">
+                    <p class="empty-state-title">No entries match the selected outcomes</p>
+                    <p class="empty-state-text">Enable an outcome above to see its entries.</p>
+                </div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="diag-table">
+                        <thead>
+                            <tr>
+                                <th>Time (UTC)</th>
+                                <th>Remote</th>
+                                <th>Event</th>
+                                <th>Outcome</th>
+                                <th>Message</th>
+                                <th>Username</th>
+                                <th>Password</th>
+                                <th>Raw request</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var entry in visible)
+                            {
+                                <tr class="sev-@entry.Severity.ToString().ToLowerInvariant()">
+                                    <td class="mono">@entry.Timestamp.UtcDateTime.ToString("HH:mm:ss")</td>
+                                    <td class="mono">@entry.RemoteAddress</td>
+                                    <td>@entry.Event</td>
+                                    <td>
+                                        <span class="badge @($"badge-{entry.Severity.ToString().ToLowerInvariant()}")">@entry.Severity</span>
+                                    </td>
+                                    <td>@entry.Message</td>
+                                    <td class="mono">@(entry.Username ?? "—")</td>
+                                    <td class="mono">@(entry.Password ?? "—")</td>
+                                    <td>
+                                        @if (entry.RawRequest is not null)
+                                        {
+                                            <details>
+                                                <summary class="text-secondary" style="cursor: pointer;">Show</summary>
+                                                <pre>@entry.RawRequest</pre>
+                                            </details>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
         }
     </div>
 </div>
 
 @code {
     private IReadOnlyList<DiagnosticEntry> _entries = [];
+    private readonly HashSet<DiagnosticSeverity> _shown = [.. Enum.GetValues<DiagnosticSeverity>()];
     private int _port;
+
+    private IReadOnlyList<DiagnosticEntry> VisibleEntries() =>
+        _entries.Where(e => _shown.Contains(e.Severity)).ToList();
+
+    private void SetShown(DiagnosticSeverity severity, bool shown)
+    {
+        if (shown)
+        {
+            _shown.Add(severity);
+        }
+        else
+        {
+            _shown.Remove(severity);
+        }
+    }
 
     protected override void OnInitialized()
     {
