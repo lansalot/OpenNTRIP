@@ -1,0 +1,55 @@
+services:
+  opentrip:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: opentrip:local
+    container_name: opentrip
+    restart: unless-stopped
+
+    # Host networking is required so interface names (e.g. enp0s6, tailscale0) resolve to the
+    # host's NICs and the app binds them directly. Do not add `ports:` here.
+    network_mode: host
+
+    # Reads optional settings from .env (see .env.example). Values below provide safe defaults.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # NTRIP caster (rtk): all interfaces by default, or set Ntrip__Address=enp0s6
+      Ntrip__Address: ${Ntrip__Address:-*}
+      Ntrip__Port: ${Ntrip__Port:-2101}
+      # Web admin UI: loopback by default; set Management__HttpsAddress=tailscale0 in .env.
+      # Ports >=1024 so the non-root container needs no extra capabilities. To use 443/80,
+      # set net.ipv4.ip_unprivileged_port_start=80 on the host (see DOCKER.md).
+      Management__HttpsAddress: ${Management__HttpsAddress:-127.0.0.1}
+      Management__HttpsPort: ${Management__HttpsPort:-8443}
+      Management__HttpAddress: ${Management__HttpAddress:-127.0.0.1}
+      Management__HttpPort: ${Management__HttpPort:-8080}
+
+    volumes:
+      - opentrip-data:/data
+
+    # Containment hardening
+    user: "1654:1654"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    pids_limit: 256
+    mem_limit: 512m
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 4096
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  opentrip-data:

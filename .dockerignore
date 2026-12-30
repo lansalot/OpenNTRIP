@@ -1,0 +1,30 @@
+# Keep secrets and local state out of the build context
+.env
+**/.env
+**/opentrip.db*
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.pfx
+**/*.pem
+**/*.key
+
+# Build outputs and IDE/tooling state
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/.idea/
+**/.git/
+**/*.user
+**/*.suo
+
+# Docker/deployment metadata is not needed inside the build
+Dockerfile
+.dockerignore
+docker-compose*.yml
+.docker-data/
+
+# Windows/macOS junk
+**/Thumbs.db
+**/.DS_Store

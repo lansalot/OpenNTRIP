@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using OpenNTRIP.Core.Casting;
+using OpenNTRIP.Core.Networking;
 using OpenNTRIP.Core.Ntrip;
 using OpenNTRIP.Web.Data;
 
@@ -24,57 +25,117 @@ public sealed class NtripCasterService(
     ILogger<NtripCasterService> logger) : BackgroundService
 {
     private static readonly TimeSpan RequestHeaderTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan BindRetryDelay = TimeSpan.FromSeconds(5);
 
     private readonly ConcurrentDictionary<string, ConnectedBase> _bases = new(StringComparer.Ordinal);
     private readonly int _port = configuration.GetValue("Ntrip:Port", 2101);
+    private readonly string? _address = configuration["Ntrip:Address"];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var listener = new TcpListener(IPAddress.IPv6Any, _port);
-        listener.Server.DualMode = true;
-        try
+        var listeners = await StartListenersAsync(stoppingToken);
+        if (listeners.Count == 0)
         {
-            listener.Start();
-        }
-        catch (SocketException ex)
-        {
-            logger.LogError(ex, "NTRIP caster failed to bind TCP port {Port}", _port);
-            diagnostics.Add(new DiagnosticEntry(
-                DateTimeOffset.UtcNow, "-", "Listener", DiagnosticSeverity.Error,
-                $"Failed to bind TCP port {_port}: {ex.Message}"));
             return;
         }
 
-        logger.LogInformation("NTRIP caster listening on TCP port {Port}", _port);
-        diagnostics.Add(new DiagnosticEntry(
-            DateTimeOffset.UtcNow, "-", "Listener", DiagnosticSeverity.Info,
-            $"NTRIP listener started on TCP port {_port}."));
-
         try
         {
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                TcpClient client;
-                try
-                {
-                    client = await listener.AcceptTcpClientAsync(stoppingToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch (SocketException ex)
-                {
-                    logger.LogWarning(ex, "NTRIP accept failed");
-                    continue;
-                }
-
-                _ = HandleClientAsync(client, stoppingToken);
-            }
+            await Task.WhenAll(listeners.Select(listener => AcceptLoopAsync(listener, stoppingToken)));
         }
         finally
         {
-            listener.Stop();
+            foreach (var listener in listeners)
+            {
+                listener.Stop();
+            }
+        }
+    }
+
+    private async Task<List<TcpListener>> StartListenersAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var listeners = new List<TcpListener>();
+            ListenAddresses? resolved = null;
+            try
+            {
+                resolved = ListenAddressResolver.Resolve(_address);
+                if (resolved.Any)
+                {
+                    var listener = new TcpListener(IPAddress.IPv6Any, _port);
+                    listener.Server.DualMode = true;
+                    listener.Start();
+                    listeners.Add(listener);
+                }
+                else
+                {
+                    foreach (var address in resolved.Addresses)
+                    {
+                        var listener = new TcpListener(address, _port);
+                        listener.Start();
+                        listeners.Add(listener);
+                    }
+                }
+
+                var target = resolved.Any
+                    ? $"all interfaces, TCP port {_port}"
+                    : $"{string.Join(", ", resolved.Addresses)}, TCP port {_port}";
+                logger.LogInformation("NTRIP caster listening on {Target}", target);
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, "-", "Listener", DiagnosticSeverity.Info,
+                    $"NTRIP listener started on {target}."));
+                return listeners;
+            }
+            catch (Exception ex) when (ex is SocketException or InvalidOperationException)
+            {
+                foreach (var listener in listeners)
+                {
+                    listener.Stop();
+                }
+
+                logger.LogError(
+                    ex,
+                    "NTRIP caster failed to bind {Address} on TCP port {Port}; retrying in {DelaySeconds}s",
+                    _address ?? ListenAddressResolver.Wildcard, _port, BindRetryDelay.TotalSeconds);
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, "-", "Listener", DiagnosticSeverity.Error,
+                    $"Failed to bind {_address ?? ListenAddressResolver.Wildcard} on TCP port {_port}: {ex.Message}"));
+
+                try
+                {
+                    await Task.Delay(BindRetryDelay, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new List<TcpListener>();
+                }
+            }
+        }
+
+        return new List<TcpListener>();
+    }
+
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (SocketException ex)
+            {
+                logger.LogWarning(ex, "NTRIP accept failed");
+                continue;
+            }
+
+            _ = HandleClientAsync(client, stoppingToken);
         }
     }
 
