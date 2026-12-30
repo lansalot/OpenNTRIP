@@ -269,7 +269,7 @@ public sealed class NtripCasterService(
             return;
         }
 
-        var auth = await authenticator.AuthenticateAsync(request.MountPoint, password, ct);
+        var auth = await authenticator.AuthenticateAsync(request.MountPoint, password, request.IsBasePush, ct);
         if (auth.Access == MountPointAccess.NotFound)
         {
             await NtripResponseWriter.WriteNotFoundAsync(stream, request.Version, ct);

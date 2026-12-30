@@ -24,13 +24,15 @@ public sealed record MountPointAuthResult(MountPointAccess Access, MountPointDes
 public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> dbFactory)
 {
     /// <summary>
-    /// Resolves the mount point, then checks the supplied password against the mount point's own
-    /// hash. Username is not checked.
+    /// Resolves the mount point. When <paramref name="requirePassword"/> is true (base publishing,
+    /// POST/SOURCE) the supplied password is checked against the mount point's own hash; otherwise
+    /// (rover pulls, GET) any credentials or none are accepted. Username is never checked.
     /// Failure messages embed the received password on purpose so operators can spot typos in the diagnostic panel.
     /// </summary>
     public async Task<MountPointAuthResult> AuthenticateAsync(
         string mountPointName,
         string? password,
+        bool requirePassword,
         CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
@@ -48,6 +50,17 @@ public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> d
                     ? $"Mount point '{mountPointName}' not found. No mount points are registered yet."
                     : $"Mount point '{mountPointName}' not found. Registered mount points: {string.Join(", ", registered.Order(StringComparer.Ordinal))}.";
             return new MountPointAuthResult(MountPointAccess.NotFound, null, message);
+        }
+
+        var descriptor = new MountPointDescriptor(
+            entity.Id, entity.Name, entity.SelectNearestBase, entity.Latitude, entity.Longitude, entity.UseStreamPosition);
+
+        if (!requirePassword)
+        {
+            return new MountPointAuthResult(
+                MountPointAccess.Granted,
+                descriptor,
+                $"Rover pull on mount point '{entity.Name}' accepted without a password check (passwords are only required for publishing bases).");
         }
 
         var ownHash = entity.PasswordHash;
@@ -76,8 +89,6 @@ public sealed class MountPointAuthenticator(IDbContextFactory<CasterDbContext> d
                 $"Received password '{password}' does not match {source} for mount point '{entity.Name}'.");
         }
 
-        var descriptor = new MountPointDescriptor(
-            entity.Id, entity.Name, entity.SelectNearestBase, entity.Latitude, entity.Longitude, entity.UseStreamPosition);
         return new MountPointAuthResult(
             MountPointAccess.Granted,
             descriptor,
