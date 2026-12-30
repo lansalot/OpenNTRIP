@@ -1,7 +1,7 @@
 # Docker deployment
 
 Container image: chiseled Ubuntu 24.04 runtime (`10.0-noble-chiseled-extra`), no shell/package
-manager, runs as non-root uid/gid `1654`. Runs on Ubuntu 22.04.5 LTS hosts (Docker Engine +
+manager, runs as non-root uid/gid `1002`. Runs on Ubuntu 22.04.5 LTS hosts (Docker Engine +
 Compose v2.24 or newer).
 
 ## Quick start
@@ -38,6 +38,7 @@ directly. There are no published Docker ports; the bind address itself controls 
 | `LettuceEncrypt__AcceptTermsOfService` | unset | `true` to enable Let's Encrypt |
 | `LettuceEncrypt__EmailAddress` | unset | ACME account email |
 | `LettuceEncrypt__DomainNames__0` | unset | Public hostname for the certificate |
+| `App__Password` | unset | Password for admin interface sign-in |
 
 NTRIP clients connect to `<host-nic-ip>:<Ntrip__Port>` (default `2101`). The management UI and
 connection diagnostics are only served on the web bind interface.
@@ -67,7 +68,7 @@ alternatively use `tailscale cert` outside LettuceEncrypt.
 ## Hardening applied
 
 - Chiseled runtime image: no shell, no package manager, no debug tooling.
-- Non-root user (`1654:1654`), `read_only: true` root filesystem, only `/data` writable,
+- Non-root user (`1002:1002`), `read_only: true` root filesystem, only `/data` writable,
   `noexec,nosuid,nodev` `/tmp` tmpfs.
 - `cap_drop: [ALL]`, `no-new-privileges:true`, `DOTNET_EnableDiagnostics=0`, bounded pids/memory/logs.
 - No `ports:`, no Docker socket, no privileged mode; network exposure comes only from the
@@ -83,5 +84,5 @@ alternatively use `tailscale cert` outside LettuceEncrypt.
   drop-in ordering or boot-time restart).
 - `Management__HttpsAddress=tailscale0` on a host without Tailscale fails resolution at startup.
   Use `*` only when you intend to expose the admin UI on all interfaces.
-- The management UI has no operator login yet; keep it on a private interface such as
+- The management UI requires `App__Password` sign-in, but keep it on a private interface such as
   `tailscale0` or `127.0.0.1`.
