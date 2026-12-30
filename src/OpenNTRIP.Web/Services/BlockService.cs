@@ -347,6 +347,30 @@ public sealed class BlockService
         return target;
     }
 
+    /// <summary>Saves an operator-initiated block from the Block page draft. Returns the blocked target text.</summary>
+    public async Task<string?> SaveManualBlockAsync(
+        string ipText,
+        bool promoteToCidr,
+        string? reason,
+        AsnLookupResult? lookup,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IPAddress.TryParse(ipText, out var address))
+        {
+            return null;
+        }
+
+        address = IpCidr.Normalize(address);
+        var prefix = lookup?.Prefix ?? IpCidr.DefaultSubnet(address);
+        var target = promoteToCidr ? prefix.ToString() : IpCidr.FromAddress(address).ToString();
+        var kind = promoteToCidr ? BlockedTargetKind.Cidr : BlockedTargetKind.Ip;
+        var asn = lookup?.Asn;
+        var asnName = lookup?.Organization ?? lookup?.Name;
+        var storedReason = string.IsNullOrWhiteSpace(reason) ? "Blocked by operator." : reason.Trim();
+        await AddBlockAsync(target, kind, asn, asnName, storedReason, cancellationToken);
+        return target;
+    }
+
     public async Task<string?> UnblockAsync(int id, CancellationToken cancellationToken = default)
     {
         string? target;
@@ -400,8 +424,8 @@ public sealed class BlockService
         try
         {
             await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-            var exists = await db.BlockedTargets.AnyAsync(b => b.Target == target, cancellationToken);
-            if (!exists)
+            var existing = await db.BlockedTargets.SingleOrDefaultAsync(b => b.Target == target, cancellationToken);
+            if (existing is null)
             {
                 db.BlockedTargets.Add(new BlockedTarget
                 {
@@ -412,9 +436,16 @@ public sealed class BlockService
                     Reason = storedReason,
                     BlockedAtUtc = DateTimeOffset.UtcNow,
                 });
-                await db.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                existing.Kind = kind;
+                existing.Asn = asn ?? existing.Asn;
+                existing.AsnName = asnName ?? existing.AsnName;
+                existing.Reason = storedReason;
             }
 
+            await db.SaveChangesAsync(cancellationToken);
             await ReloadWithAsync(db, cancellationToken);
 
             if (IpCidr.TryParse(target, out var prefix))

@@ -7,7 +7,17 @@ using OpenNTRIP.Core.Networking;
 
 namespace OpenNTRIP.Web.Services;
 
-public sealed record AsnLookupResult(string Asn, IpCidr Prefix, string? Organization = null);
+public sealed record AsnLookupResult(
+    string Asn,
+    IpCidr Prefix,
+    string? Organization = null,
+    string? Name = null,
+    string? Country = null,
+    string? Rir = null,
+    string? LocationCity = null,
+    string? LocationCountry = null,
+    double? Latitude = null,
+    double? Longitude = null);
 
 /// <summary>
 /// Best-effort origin ASN, organisation and announced prefix lookup. Uses the free ip.guide API
@@ -116,21 +126,61 @@ public static class AsnLookup
             return null;
         }
 
-        string? organization = null;
-        if (asElement.TryGetProperty("organization", out var orgElement)
-            && orgElement.ValueKind == JsonValueKind.String
-            && !string.IsNullOrWhiteSpace(orgElement.GetString()))
+        var organization = TryGetString(asElement, "organization") ?? TryGetString(asElement, "name");
+        var name = TryGetString(asElement, "name");
+        var country = TryGetString(asElement, "country");
+        var rir = TryGetString(asElement, "rir");
+
+        string? city = null;
+        string? locationCountry = null;
+        double? latitude = null;
+        double? longitude = null;
+        if (root.TryGetProperty("location", out var location) && location.ValueKind == JsonValueKind.Object)
         {
-            organization = orgElement.GetString()!.Trim();
-        }
-        else if (asElement.TryGetProperty("name", out var nameElement)
-                 && nameElement.ValueKind == JsonValueKind.String
-                 && !string.IsNullOrWhiteSpace(nameElement.GetString()))
-        {
-            organization = nameElement.GetString()!.Trim();
+            city = TryGetString(location, "city");
+            locationCountry = TryGetString(location, "country");
+            latitude = TryGetDouble(location, "latitude");
+            longitude = TryGetDouble(location, "longitude");
         }
 
-        return new AsnLookupResult(asn, prefix, organization);
+        return new AsnLookupResult(
+            asn,
+            prefix,
+            organization,
+            name,
+            country,
+            rir,
+            city,
+            locationCountry,
+            latitude,
+            longitude);
+    }
+
+    private static string? TryGetString(JsonElement element, string propertyName)
+    {
+        if (element.TryGetProperty(propertyName, out var value)
+            && value.ValueKind == JsonValueKind.String)
+        {
+            var text = value.GetString();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                return text.Trim();
+            }
+        }
+
+        return null;
+    }
+
+    private static double? TryGetDouble(JsonElement element, string propertyName)
+    {
+        if (element.TryGetProperty(propertyName, out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetDouble(out var number))
+        {
+            return number;
+        }
+
+        return null;
     }
 
     public static string BuildQueryName(IPAddress address)
@@ -183,7 +233,9 @@ public static class AsnLookup
             return null;
         }
 
-        return new AsnLookupResult(asn, prefix);
+        var country = fields.Length > 2 && fields[2].Length > 0 ? fields[2] : null;
+        var rir = fields.Length > 3 && fields[3].Length > 0 ? fields[3] : null;
+        return new AsnLookupResult(asn, prefix, Country: country, Rir: rir);
     }
 
     private static async Task<string?> QueryTxtAsync(string name, IPAddress server, CancellationToken cancellationToken)

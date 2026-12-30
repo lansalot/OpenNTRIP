@@ -1,8 +1,11 @@
 @page "/block"
 @implements IDisposable
+@using System.Net
+@using OpenNTRIP.Core.Networking
 @using OpenNTRIP.Web.Data
 @using OpenNTRIP.Web.Services
 @inject BlockService Blocks
+@inject NavigationManager Navigation
 
 <PageTitle>Block list</PageTitle>
 
@@ -21,6 +24,114 @@
     @if (_message is not null)
     {
         <div class="alert @(_messageIsError ? "alert-error" : "alert-success")" role="status">@_message</div>
+    }
+
+    @if (_draftIp is not null)
+    {
+        <section class="card block-draft">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Block @_draftIp</h2>
+                    <p class="card-subtitle">Review the ip.guide lookup, edit the reason, and choose whether to block only this IP or promote it to its announced CIDR.</p>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="block-draft-grid">
+                    <div class="block-lookup">
+                        <h3 class="block-subtitle">ip.guide lookup</h3>
+                        @if (!_lookupCompleted)
+                        {
+                            <p class="text-muted">Looking up @_draftIp…</p>
+                        }
+                        else if (_lookup is null)
+                        {
+                            <div class="alert alert-warning">
+                                ip.guide lookup failed for @_draftIp. You can still block the IP, or promote it using the fallback subnet @_suggestedCidr.
+                            </div>
+                        }
+                        else
+                        {
+                            <dl class="block-info">
+                                <div class="block-info-row">
+                                    <dt>IP address</dt>
+                                    <dd class="mono">@_draftIp</dd>
+                                </div>
+                                <div class="block-info-row">
+                                    <dt>ASN</dt>
+                                    <dd class="mono">@_lookup.Asn</dd>
+                                </div>
+                                @if (_lookup.Organization is not null)
+                                {
+                                    <div class="block-info-row">
+                                        <dt>Organization</dt>
+                                        <dd>@_lookup.Organization</dd>
+                                    </div>
+                                }
+                                @if (_lookup.Name is not null && _lookup.Name != _lookup.Organization)
+                                {
+                                    <div class="block-info-row">
+                                        <dt>AS name</dt>
+                                        <dd>@_lookup.Name</dd>
+                                    </div>
+                                }
+                                <div class="block-info-row">
+                                    <dt>Announced CIDR</dt>
+                                    <dd class="mono">@_lookup.Prefix</dd>
+                                </div>
+                                @if (_lookup.Country is not null)
+                                {
+                                    <div class="block-info-row">
+                                        <dt>Country</dt>
+                                        <dd>@_lookup.Country</dd>
+                                    </div>
+                                }
+                                @if (_lookup.Rir is not null)
+                                {
+                                    <div class="block-info-row">
+                                        <dt>RIR</dt>
+                                        <dd>@_lookup.Rir</dd>
+                                    </div>
+                                }
+                                @if (FormatLocation(_lookup) is { } location)
+                                {
+                                    <div class="block-info-row">
+                                        <dt>Location</dt>
+                                        <dd>@location</dd>
+                                    </div>
+                                }
+                                @if (_lookup.Latitude is not null && _lookup.Longitude is not null)
+                                {
+                                    <div class="block-info-row">
+                                        <dt>Coordinates</dt>
+                                        <dd class="mono">@_lookup.Latitude, @_lookup.Longitude</dd>
+                                    </div>
+                                }
+                            </dl>
+                        }
+                    </div>
+                    <div class="block-form">
+                        <h3 class="block-subtitle">Block settings</h3>
+                        <div class="form-group">
+                            <span class="form-label">Target</span>
+                            <label class="form-check">
+                                <input type="checkbox" class="form-check-input" @bind="_promoteToCidr" />
+                                <span>Promote to CIDR <code>@_suggestedCidr</code> instead of blocking only @_draftIp</span>
+                            </label>
+                            <p class="block-hint">@(_promoteToCidr ? $"Saves the whole prefix {_suggestedCidr}." : $"Saves only the single IP {_draftIp}.")</p>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="block-reason">Reason</label>
+                            <textarea id="block-reason" class="form-control block-reason-input" rows="4" @bind="_draftReason" @bind:event="oninput" placeholder="Why is this IP being blocked?"></textarea>
+                            <p class="block-hint">Prefilled from the selected log message; edit freely before saving.</p>
+                        </div>
+                        <div class="block-actions">
+                            <button class="btn btn-primary" disabled="@_saving" @onclick="SaveDraftAsync">@(_saving ? "Saving…" : "Save block")</button>
+                            <button class="btn btn-secondary" disabled="@_saving" @onclick="CancelDraft">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
     }
 
     <section class="card">
@@ -176,16 +287,162 @@
 </div>
 
 @code {
+    [SupplyParameterFromQuery(Name = "ip")]
+    public string? IpQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "reason")]
+    public string? ReasonQuery { get; set; }
+
     private IReadOnlyList<SuspiciousEntry> _suspicious = [];
     private IReadOnlyList<BlockedTargetEntry> _blocked = [];
     private string _iptablesText = "";
     private string? _message;
     private bool _messageIsError;
 
+    private string? _requestKey;
+    private CancellationTokenSource? _lookupCts;
+    private string? _draftIp;
+    private string _draftReason = "";
+    private string _suggestedCidr = "";
+    private AsnLookupResult? _lookup;
+    private bool _lookupCompleted;
+    private bool _promoteToCidr;
+    private bool _saving;
+    private bool _disposed;
+
     protected override void OnInitialized()
     {
         Blocks.Changed += OnBlocksChanged;
         Refresh();
+    }
+
+    protected override void OnParametersSet()
+    {
+        var key = $"{IpQuery}|{ReasonQuery}";
+        if (key == _requestKey)
+        {
+            return;
+        }
+
+        _requestKey = key;
+        CancelLookup();
+
+        if (string.IsNullOrWhiteSpace(IpQuery) || !IPAddress.TryParse(IpQuery, out var parsed))
+        {
+            _draftIp = null;
+            _lookup = null;
+            _lookupCompleted = false;
+            return;
+        }
+
+        var normalized = IpCidr.Normalize(parsed);
+        _draftIp = normalized.ToString();
+        _draftReason = ReasonQuery ?? "";
+        _promoteToCidr = false;
+        _lookup = null;
+        _lookupCompleted = false;
+        _suggestedCidr = IpCidr.DefaultSubnet(normalized).ToString();
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        _lookupCts = cts;
+        _ = LoadLookupAsync(normalized, cts.Token);
+    }
+
+    private async Task LoadLookupAsync(IPAddress address, CancellationToken cancellationToken)
+    {
+        AsnLookupResult? result = null;
+        try
+        {
+            result = await AsnLookup.LookupAsync(address, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+        }
+
+        if (cancellationToken.IsCancellationRequested || _disposed)
+        {
+            return;
+        }
+
+        var expectedIp = IpCidr.Normalize(address).ToString();
+        if (_draftIp != expectedIp)
+        {
+            return;
+        }
+
+        _lookup = result;
+        _lookupCompleted = true;
+        _suggestedCidr = (result?.Prefix ?? IpCidr.DefaultSubnet(address)).ToString();
+        StateHasChanged();
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        if (_draftIp is null || _saving)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var target = await Blocks.SaveManualBlockAsync(_draftIp, _promoteToCidr, _draftReason, _lookup);
+            Refresh();
+            if (target is null)
+            {
+                Notify("Enter a valid IP address.", isError: true);
+                return;
+            }
+
+            Notify(_promoteToCidr ? $"Blocked CIDR {target}." : $"Blocked IP {target}.");
+            ClearDraft();
+            Navigation.NavigateTo("/block", replace: true);
+        }
+        catch (Exception ex)
+        {
+            Notify($"Action failed: {ex.Message}", isError: true);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void CancelDraft()
+    {
+        ClearDraft();
+        Navigation.NavigateTo("/block", replace: true);
+    }
+
+    private void ClearDraft()
+    {
+        CancelLookup();
+        _draftIp = null;
+        _draftReason = "";
+        _promoteToCidr = false;
+        _lookup = null;
+        _lookupCompleted = false;
+    }
+
+    private void CancelLookup()
+    {
+        _lookupCts?.Cancel();
+        _lookupCts?.Dispose();
+        _lookupCts = null;
+    }
+
+    private static string? FormatLocation(AsnLookupResult lookup)
+    {
+        if (lookup.LocationCity is not null && lookup.LocationCountry is not null)
+        {
+            return lookup.LocationCity == lookup.LocationCountry
+                ? lookup.LocationCity
+                : $"{lookup.LocationCity}, {lookup.LocationCountry}";
+        }
+
+        return lookup.LocationCity ?? lookup.LocationCountry;
     }
 
     private void OnBlocksChanged()
@@ -245,5 +502,10 @@
             ? $"{window.TotalMinutes:0.#} min"
             : $"{window.TotalSeconds:0}s";
 
-    public void Dispose() => Blocks.Changed -= OnBlocksChanged;
+    public void Dispose()
+    {
+        _disposed = true;
+        CancelLookup();
+        Blocks.Changed -= OnBlocksChanged;
+    }
 }
