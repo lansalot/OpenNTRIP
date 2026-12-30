@@ -39,6 +39,7 @@ builder.Services.AddDbContextFactory<CasterDbContext>(options => options.UseSqli
 
 builder.Services.AddSingleton<MountPointAuthenticator>();
 builder.Services.AddSingleton<DiagnosticLog>();
+builder.Services.AddSingleton<NtfyNotifier>();
 builder.Services.AddSingleton<BlockService>();
 builder.Services.AddSingleton<CasterRegistry>();
 builder.Services.AddSingleton<NtripCasterService>();

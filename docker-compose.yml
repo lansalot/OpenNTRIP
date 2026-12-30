@@ -28,6 +28,8 @@ services:
       Management__HttpPort: ${Management__HttpPort:-8080}
       # Management UI sign-in password; set App__Password in .env (no default).
       App__Password: ${App__Password:-}
+      # ntfy.sh alert topic for hammering IPs; unset disables notifications.
+      Ntfy__Topic: ${Ntfy__Topic:-}
       # ACME account/certificate storage must be on the writable /data volume.
       LettuceEncrypt__PersistDirectory: /data/lettuceencrypt
 

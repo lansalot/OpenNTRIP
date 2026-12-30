@@ -100,6 +100,8 @@ docker compose up -d --build
 | `LettuceEncrypt__EmailAddress` | unset | ACME account email |
 | `LettuceEncrypt__DomainNames__0` | unset | Public hostname for the certificate |
 | `LettuceEncrypt__PersistDirectory` | `/data/lettuceencrypt` | Certificate storage (on persistent volume) |
+| `Ntfy__Topic` | unset | ntfy.sh topic for hammering-IP alerts (unset disables) |
+| `Ntfy__Server` | `https://ntfy.sh` | Optional ntfy server base URL |
 
 > **Ports < 1024**: The container runs as non-root (uid 1002) with all capabilities dropped. To bind 443/80, either keep defaults (8443/8080) or on the host run:
 > ```bash

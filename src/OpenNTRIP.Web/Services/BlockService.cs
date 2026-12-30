@@ -40,6 +40,7 @@ public sealed class BlockService
 
     private readonly IDbContextFactory<CasterDbContext> _dbFactory;
     private readonly ILogger<BlockService> _logger;
+    private readonly NtfyNotifier _ntfy;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _gate = new();
     private readonly Dictionary<IPAddress, FailureBucket> _failures = new();
@@ -50,10 +51,12 @@ public sealed class BlockService
     public BlockService(
         IDbContextFactory<CasterDbContext> dbFactory,
         IConfiguration configuration,
-        ILogger<BlockService> logger)
+        ILogger<BlockService> logger,
+        NtfyNotifier ntfy)
     {
         _dbFactory = dbFactory;
         _logger = logger;
+        _ntfy = ntfy;
         FailureThreshold = Math.Max(1, configuration.GetValue("Blocking:FailureThreshold", DefaultFailureThreshold));
         var windowMinutes = configuration.GetValue("Blocking:FailureWindowMinutes", DefaultFailureWindowMinutes);
         FailureWindow = TimeSpan.FromMinutes(windowMinutes > 0 ? windowMinutes : DefaultFailureWindowMinutes);
@@ -485,6 +488,7 @@ public sealed class BlockService
         }
 
         var updated = false;
+        SuspiciousEntry? entry = null;
         lock (_gate)
         {
             if (_suspicious.TryGetValue(state.IpAddress, out var current) && ReferenceEquals(current, state))
@@ -493,6 +497,16 @@ public sealed class BlockService
                 state.AsnName = result?.Organization;
                 state.ResolvedPrefix = result?.Prefix;
                 state.LookupCompleted = true;
+                entry = new SuspiciousEntry(
+                    state.IpAddress,
+                    state.FailureCount,
+                    state.FirstSeen,
+                    state.LastSeen,
+                    state.Reason,
+                    (state.ResolvedPrefix ?? IpCidr.DefaultSubnet(state.Address)).ToString(),
+                    state.Asn,
+                    state.AsnName,
+                    state.LookupCompleted);
                 updated = true;
             }
         }
@@ -501,6 +515,11 @@ public sealed class BlockService
         if (updated)
         {
             Changed?.Invoke();
+        }
+
+        if (entry is not null)
+        {
+            await _ntfy.NotifyHammeringAsync(entry);
         }
     }
 
