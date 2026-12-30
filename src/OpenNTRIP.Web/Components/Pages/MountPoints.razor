@@ -160,6 +160,11 @@
         </div>
 
         <div class="mp-form">
+            @if (_csvError is not null)
+            {
+                <div class="mp-alert is-error" role="alert">@_csvError</div>
+            }
+
             <div class="mp-form-grid">
                 <label class="mp-field mp-field-full">
                     <span>CSV file</span>
@@ -485,6 +490,7 @@
 
     private List<CsvRow>? _csvPreview;
     private bool _importing;
+    private string? _csvError;
 
     private async Task OnCsvSelected(InputFileChangeEventArgs e)
     {
@@ -495,6 +501,7 @@
         }
 
         _csvPreview = null;
+        _csvError = null;
         _message = null;
 
         try
@@ -504,7 +511,7 @@
             var header = await reader.ReadLineAsync();
             if (string.IsNullOrWhiteSpace(header))
             {
-                Notify("CSV file is empty.", isError: true);
+                _csvError = "CSV file is empty.";
                 return;
             }
 
@@ -523,7 +530,7 @@
 
         if (nameIdx < 0 || passIdx < 0)
         {
-            Notify("CSV must contain 'Name' and 'Password' columns.", isError: true);
+            _csvError = "CSV must contain 'Name' and 'Password' columns.";
             return;
         }
 
@@ -541,7 +548,7 @@
             var fields = ParseCsvLine(line);
             if (fields.Length <= Math.Max(nameIdx, passIdx))
             {
-                Notify($"Line {lineNum}: not enough columns.", isError: true);
+                _csvError = $"Line {lineNum}: not enough columns.";
                 return;
             }
 
@@ -549,7 +556,7 @@
             var password = GetField(fields, passIdx);
             if (name.Length == 0 || string.IsNullOrWhiteSpace(password))
             {
-                Notify($"Line {lineNum}: Name and Password are required.", isError: true);
+                _csvError = $"Line {lineNum}: Name and Password are required.";
                 return;
             }
 
@@ -570,12 +577,12 @@
 
             if (!useStream && lat is < -90 or > 90)
             {
-                Notify($"Line {lineNum}: Latitude must be between -90 and 90.", isError: true);
+                _csvError = $"Line {lineNum}: Latitude must be between -90 and 90.";
                 return;
             }
             if (!useStream && lon is < -180 or > 180)
             {
-                Notify($"Line {lineNum}: Longitude must be between -180 and 180.", isError: true);
+                _csvError = $"Line {lineNum}: Longitude must be between -180 and 180.";
                 return;
             }
 
@@ -591,11 +598,12 @@
         }
 
         _csvPreview = rows;
+        _csvError = null;
         Notify($"Parsed {rows.Count} mount points. Review and click Import.");
     }
     catch (Exception ex)
     {
-        Notify($"Failed to parse CSV: {ex.Message}", isError: true);
+        _csvError = $"Failed to parse CSV: {ex.Message}";
     }
 }
 
@@ -638,6 +646,7 @@
     private void ClearCsv()
     {
         _csvPreview = null;
+        _csvError = null;
         _message = null;
     }
 
@@ -649,6 +658,7 @@
         }
 
         _importing = true;
+        _csvError = null;
         _message = null;
 
         try
@@ -686,11 +696,12 @@
 
             Notify($"Imported {imported} mount point(s). Skipped {skipped} existing.");
             _csvPreview = null;
+            _csvError = null;
             await LoadAsync();
         }
         catch (Exception ex)
         {
-            Notify($"Import failed: {ex.Message}", isError: true);
+            _csvError = $"Import failed: {ex.Message}";
         }
         finally
         {
