@@ -241,10 +241,30 @@ public sealed class NtripCasterService(
         if (request.IsSourcetableRequest)
         {
             var table = await BuildSourcetableAsync(ct);
+            if (request.IsBrowserRequest)
+            {
+                await NtripResponseWriter.WriteBrowserSourcetableAsync(stream, table, ct);
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, remote, "Sourcetable", DiagnosticSeverity.Success,
+                    "Served sourcetable to a web browser as HTTP text/plain.",
+                    username, password));
+                return;
+            }
+
             await NtripResponseWriter.WriteSourcetableAsync(stream, table, request.Version, ct);
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Sourcetable", DiagnosticSeverity.Success,
                 $"Served sourcetable over NTRIP v{(int)request.Version}.",
+                username, password));
+            return;
+        }
+
+        if (request.IsBrowserRequest)
+        {
+            await NtripResponseWriter.WriteBrowserNotFoundAsync(stream, ct);
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Warning,
+                $"Sent HTTP 404 to web browser request for '{request.Path}' (only '/' serves the sourcetable).",
                 username, password));
             return;
         }

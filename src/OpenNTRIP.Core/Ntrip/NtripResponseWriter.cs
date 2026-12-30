@@ -60,6 +60,31 @@ public static class NtripResponseWriter
         await stream.FlushAsync(ct);
     }
 
+    /// <summary>
+    /// Serves the sourcetable to a regular web browser as a valid HTTP response with a plain-text
+    /// body. NTRIP v1 clients expect <c>SOURCETABLE 200 OK</c>, which a browser rejects as malformed.
+    /// </summary>
+    public static async Task WriteBrowserSourcetableAsync(Stream stream, string sourcetable, CancellationToken ct)
+    {
+        var body = Encoding.UTF8.GetBytes(sourcetable);
+        var head =
+            "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: text/plain; charset=utf-8\r\n" +
+            $"Content-Length: {body.Length}\r\n" +
+            "Connection: close\r\n\r\n";
+
+        await WriteRawAsync(stream, head, ct);
+        await stream.WriteAsync(body, ct);
+        await stream.FlushAsync(ct);
+    }
+
+    /// <summary>HTTP 404 for browser requests to paths other than the sourcetable (e.g. <c>/favicon.ico</c>).</summary>
+    public static Task WriteBrowserNotFoundAsync(Stream stream, CancellationToken ct) =>
+        WriteRawAsync(
+            stream,
+            "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ct);
+
     public static Task WriteBasePushAcceptedAsync(Stream stream, NtripVersion version, CancellationToken ct) =>
         WriteRawAsync(stream, version == NtripVersion.V2 ? V2BaseAcceptedHead : V1DataStreamHead, ct);
 

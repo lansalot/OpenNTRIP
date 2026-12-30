@@ -30,6 +30,19 @@ public sealed record NtripRequest(
     /// <summary>Direction: POST and SOURCE push corrections from a base, GET pulls them to a rover.</summary>
     public bool IsBasePush => Method is "POST" or "SOURCE";
 
+    /// <summary>
+    /// A regular web browser (not an NTRIP client) asking for a resource, e.g. a user typing
+    /// <c>http://host:2101/</c> in the address bar. NTRIP clients never send <c>Accept: text/html</c>
+    /// or a <c>Mozilla/</c> user agent, and an explicit <c>Ntrip-Version: Ntrip/2.0</c> header always
+    /// marks the request as NTRIP.
+    /// </summary>
+    public bool IsBrowserRequest =>
+        Method == "GET"
+        && Version == NtripVersion.V1
+        && (GetHeader("User-Agent")?.StartsWith("Mozilla/", StringComparison.OrdinalIgnoreCase) == true
+            || GetHeader("Accept")?.Contains("text/html", StringComparison.OrdinalIgnoreCase) == true
+            || Headers.Keys.Any(key => key.StartsWith("Sec-Fetch-", StringComparison.OrdinalIgnoreCase)));
+
     public string? GetHeader(string name) => Headers.TryGetValue(name, out var value) ? value : null;
 }
 
