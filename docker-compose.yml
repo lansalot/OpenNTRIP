@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
     image: opentrip:local
-    container_name: opentrip
+    container_name: openntrip
     restart: unless-stopped
 
     # Host networking is required so interface names (e.g. enp0s6, tailscale0) resolve to the
@@ -33,7 +33,7 @@ services:
       - opentrip-data:/data
 
     # Containment hardening
-    user: "1654:1654"
+    user: "1002:1002"
     read_only: true
     cap_drop:
       - ALL

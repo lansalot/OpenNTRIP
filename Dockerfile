@@ -25,7 +25,7 @@ RUN dotnet publish src/OpenNTRIP.Web/OpenNTRIP.Web.csproj \
 # Empty directory published into the image so the named volume inherits app-user ownership.
 RUN mkdir -p /data
 
-# Runtime stage: chiseled Ubuntu 24.04, no shell/package manager, non-root app user (uid 1654).
+# Runtime stage: chiseled Ubuntu 24.04, no shell/package manager, non-root app user (uid 1002).
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS runtime
 ENV ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_EnableDiagnostics=0 \
@@ -33,8 +33,8 @@ ENV ASPNETCORE_ENVIRONMENT=Production \
     ConnectionStrings__Caster="Data Source=/data/opentrip.db"
 
 WORKDIR /app
-COPY --from=build --chown=1654:1654 /publish ./
-COPY --from=build --chown=1654:1654 /data /data
+COPY --from=build --chown=1002:1002 /publish ./
+COPY --from=build --chown=1002:1002 /data /data
 
 VOLUME ["/data"]
 USER $APP_UID
