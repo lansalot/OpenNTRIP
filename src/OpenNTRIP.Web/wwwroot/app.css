@@ -1072,6 +1072,55 @@ code:not(pre > code) {
 .mp-ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
 .mp-ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
 
+/* File input */
+.mp-file-input {
+    display: block;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-primary);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+.mp-file-input:focus {
+    outline: none;
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.15);
+    background: var(--bg-card);
+}
+.mp-file-input::file-selector-button {
+    margin-right: 0.75rem;
+    padding: 0.375rem 0.75rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text-inverse);
+    background: var(--accent-primary);
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background var(--transition-fast);
+}
+.mp-file-input::file-selector-button:hover {
+    background: var(--accent-primary-hover);
+}
+
+/* CSV preview */
+.mp-csv-preview {
+    margin-top: 1rem;
+    padding: 1rem;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-primary);
+    border-radius: var(--radius-md);
+}
+.mp-csv-preview h3 {
+    margin: 0 0 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
 /* ==========================================================================
    Home page specific
    ========================================================================== */

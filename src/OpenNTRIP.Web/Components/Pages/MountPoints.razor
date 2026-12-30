@@ -486,7 +486,7 @@
     private List<CsvRow>? _csvPreview;
     private bool _importing;
 
-    private void OnCsvSelected(InputFileChangeEventArgs e)
+    private async Task OnCsvSelected(InputFileChangeEventArgs e)
     {
         var file = e.File;
         if (file is null)
@@ -497,14 +497,16 @@
         _csvPreview = null;
         _message = null;
 
-        var stream = file.OpenReadStream(maxAllowedSize: 1_000_000);
-        using var reader = new System.IO.StreamReader(stream);
-        var header = reader.ReadLine();
-        if (string.IsNullOrWhiteSpace(header))
+        try
         {
-            Notify("CSV file is empty.", isError: true);
-            return;
-        }
+            var stream = file.OpenReadStream(maxAllowedSize: 1_000_000);
+            using var reader = new System.IO.StreamReader(stream);
+            var header = await reader.ReadLineAsync();
+            if (string.IsNullOrWhiteSpace(header))
+            {
+                Notify("CSV file is empty.", isError: true);
+                return;
+            }
 
         var headers = header.Split(',').Select(h => h.Trim().Trim('"')).ToArray();
         var nameIdx = Array.IndexOf(headers, "Name");
@@ -591,6 +593,11 @@
         _csvPreview = rows;
         Notify($"Parsed {rows.Count} mount points. Review and click Import.");
     }
+    catch (Exception ex)
+    {
+        Notify($"Failed to parse CSV: {ex.Message}", isError: true);
+    }
+}
 
     private static string[] ParseCsvLine(string line)
     {
