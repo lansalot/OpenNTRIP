@@ -27,6 +27,8 @@ public sealed class NtripCasterService(
 {
     private static readonly TimeSpan RequestHeaderTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan BindRetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan BaseIdleTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RoverWriteTimeout = TimeSpan.FromSeconds(10);
 
     private readonly ConcurrentDictionary<string, ConnectedBase> _bases = new(StringComparer.Ordinal);
     private readonly int _port = configuration.GetValue("Ntrip:Port", 2101);
@@ -383,16 +385,32 @@ public sealed class NtripCasterService(
             && descriptor.Longitude is { } longitude
             ? new GnssPosition(latitude, longitude)
             : (GnssPosition?)null;
-        var connection = new ConnectedBase(descriptor.Name, configuredPosition, descriptor.UseStreamPosition);
+        var connection = new ConnectedBase(
+            descriptor.Name, configuredPosition, descriptor.UseStreamPosition, remote, ct);
 
-        if (!_bases.TryAdd(descriptor.Name, connection))
+        ConnectedBase? previous = null;
+        while (true)
         {
-            await NtripResponseWriter.WriteServiceUnavailableAsync(stream, version, ct);
-            diagnostics.Add(new DiagnosticEntry(
-                DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Error,
-                $"Rejected base push on '{descriptor.Name}': a base is already connected to this mount point.",
-                username, password));
-            return;
+            if (_bases.TryAdd(descriptor.Name, connection))
+            {
+                break;
+            }
+
+            if (!_bases.TryGetValue(descriptor.Name, out var existing))
+            {
+                continue;
+            }
+
+            // An authenticated base push replaces the current base connection. This recovers
+            // immediately from a half-open or silent session that would otherwise hold the slot.
+            if (!_bases.TryUpdate(descriptor.Name, connection, existing))
+            {
+                continue;
+            }
+
+            previous = existing;
+            existing.Abort($"replaced by new base push from {remote}");
+            break;
         }
 
         if (remoteAddress is not null)
@@ -416,37 +434,81 @@ public sealed class NtripCasterService(
                 registry.UpdatePosition(session.Id, position);
             }
         }
+
+        var acceptedMessage = $"Base push accepted on '{descriptor.Name}' (NTRIP v{(int)version}).";
+        if (previous is not null)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var lastData = previous.LastDataAt is { } last
+                ? $"last data {(now - last).TotalSeconds:F0}s ago"
+                : "no data received";
+            acceptedMessage +=
+                $" Replaced existing connection from {previous.Remote} " +
+                $"(connected {(now - previous.ConnectedAt).TotalMinutes:F1} min ago; {lastData}).";
+        }
+
         diagnostics.Add(new DiagnosticEntry(
             DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Success,
-            $"Base push accepted on '{descriptor.Name}' (NTRIP v{(int)version}). {authMessage}",
+            $"{acceptedMessage} {authMessage}",
             username, password));
         try
         {
-            await NtripResponseWriter.WriteBasePushAcceptedAsync(stream, version, ct);
+            await NtripResponseWriter.WriteBasePushAcceptedAsync(stream, version, connection.Lifetime);
             if (leftover.Length > 0)
             {
+                connection.MarkData();
                 ObserveStreamPosition(leftover);
-                await BroadcastAsync(connection, leftover, ct);
+                await BroadcastAsync(connection, leftover, connection.Lifetime);
             }
 
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(connection.Lifetime);
             var buffer = new byte[4096];
+            var timedOut = false;
             while (true)
             {
-                var read = await stream.ReadAsync(buffer, ct);
+                readCts.CancelAfter(BaseIdleTimeout);
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(buffer, readCts.Token);
+                }
+                catch (OperationCanceledException)
+                    when (!connection.Lifetime.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    timedOut = true;
+                    diagnostics.Add(new DiagnosticEntry(
+                        DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Warning,
+                        $"Base on '{descriptor.Name}' timed out after {BaseIdleTimeout.TotalSeconds:F0}s without data.",
+                        username, password));
+                    break;
+                }
+
+                readCts.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (read == 0)
                 {
                     break;
                 }
 
+                connection.MarkData();
                 ObserveStreamPosition(buffer.AsSpan(0, read));
-                await BroadcastAsync(connection, buffer.AsMemory(0, read), ct);
+                await BroadcastAsync(connection, buffer.AsMemory(0, read), connection.Lifetime);
             }
 
-            diagnostics.Add(new DiagnosticEntry(
-                DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Info,
-                $"Base on '{descriptor.Name}' disconnected.", username, password));
+            if (!timedOut)
+            {
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Info,
+                    $"Base on '{descriptor.Name}' disconnected.", username, password));
+            }
         }
-        catch (Exception ex) when (ex is IOException or SocketException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Warning,
+                $"Base on '{descriptor.Name}' connection ended: {connection.AbortReason ?? "aborted"}.",
+                username, password));
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Base", DiagnosticSeverity.Warning,
@@ -454,8 +516,13 @@ public sealed class NtripCasterService(
         }
         finally
         {
-            _bases.TryRemove(descriptor.Name, out _);
+            // Only remove this connection if it still owns the mount point; a replacement may
+            // already be installed by a newer base push.
+            ((ICollection<KeyValuePair<string, ConnectedBase>>)_bases)
+                .Remove(new KeyValuePair<string, ConnectedBase>(descriptor.Name, connection));
+            connection.StopRovers();
             registry.Remove(session.Id);
+            connection.Dispose();
         }
     }
 
@@ -491,6 +558,7 @@ public sealed class NtripCasterService(
             catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
             {
                 connection.Rovers.TryRemove(rover.Id, out _);
+                rover.Abort();
             }
         }
     }
@@ -530,7 +598,7 @@ public sealed class NtripCasterService(
         }
 
         var session = registry.Add(CasterRole.Rover, descriptor.Name, remote, userAgent);
-        var rover = new RoverConnection(stream, version);
+        var rover = new RoverConnection(stream, version, ct);
         subscribed?.Rovers[rover.Id] = rover;
         diagnostics.Add(new DiagnosticEntry(
             DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Success,
@@ -541,7 +609,7 @@ public sealed class NtripCasterService(
 
         try
         {
-            await NtripResponseWriter.WriteDataStreamStartAsync(stream, version, ct);
+            await NtripResponseWriter.WriteDataStreamStartAsync(stream, version, rover.Lifetime);
 
             var buffer = new byte[1024];
             var pending = new StringBuilder();
@@ -577,7 +645,7 @@ public sealed class NtripCasterService(
 
             while (true)
             {
-                var read = await stream.ReadAsync(buffer, ct);
+                var read = await stream.ReadAsync(buffer, rover.Lifetime);
                 if (read == 0)
                 {
                     break;
@@ -590,7 +658,14 @@ public sealed class NtripCasterService(
                 DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Info,
                 $"Rover on '{descriptor.Name}' disconnected.", username, password));
         }
-        catch (Exception ex) when (ex is IOException or SocketException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            diagnostics.Add(new DiagnosticEntry(
+                DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Info,
+                $"Rover on '{descriptor.Name}' disconnected because the base connection was stopped.",
+                username, password));
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
             diagnostics.Add(new DiagnosticEntry(
                 DateTimeOffset.UtcNow, remote, "Rover", DiagnosticSeverity.Warning,
@@ -599,6 +674,7 @@ public sealed class NtripCasterService(
         finally
         {
             subscribed?.Rovers.TryRemove(rover.Id, out _);
+            rover.Dispose();
             registry.Remove(session.Id);
         }
     }
@@ -699,26 +775,76 @@ public sealed class NtripCasterService(
         return builder.ToString();
     }
 
-    private sealed class ConnectedBase
+    private sealed class ConnectedBase : IDisposable
     {
         private readonly object _gate = new();
         private readonly Rtcm3StationPositionParser _stationParser = new();
+        private readonly CancellationTokenSource _lifetime;
         private GnssPosition? _configuredPosition;
         private bool _useStreamPosition;
         private GnssPosition? _streamPosition;
         private GnssPosition? _position;
+        private long _lastDataTicks;
+        private string? _abortReason;
 
-        public ConnectedBase(string mountPoint, GnssPosition? configuredPosition, bool useStreamPosition)
+        public ConnectedBase(
+            string mountPoint,
+            GnssPosition? configuredPosition,
+            bool useStreamPosition,
+            string remote,
+            CancellationToken stoppingToken)
         {
             MountPoint = mountPoint;
+            Remote = remote;
             _configuredPosition = configuredPosition;
             _useStreamPosition = useStreamPosition;
             _position = useStreamPosition ? null : configuredPosition;
+            _lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         }
 
         public string MountPoint { get; }
+        public string Remote { get; }
+        public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
         public Guid SessionId { get; set; }
         public ConcurrentDictionary<Guid, RoverConnection> Rovers { get; } = new();
+        public CancellationToken Lifetime => _lifetime.Token;
+        public string? AbortReason => Volatile.Read(ref _abortReason);
+
+        public DateTimeOffset? LastDataAt
+        {
+            get
+            {
+                var ticks = Interlocked.Read(ref _lastDataTicks);
+                return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+            }
+        }
+
+        public void MarkData() =>
+            Interlocked.Exchange(ref _lastDataTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+        public void Abort(string reason)
+        {
+            Interlocked.CompareExchange(ref _abortReason, reason, null);
+            try
+            {
+                _lifetime.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        public void StopRovers()
+        {
+            foreach (var rover in Rovers.Values)
+            {
+                rover.Abort();
+            }
+
+            Rovers.Clear();
+        }
+
+        public void Dispose() => _lifetime.Dispose();
 
         public GnssPosition? Position
         {
@@ -767,23 +893,41 @@ public sealed class NtripCasterService(
         }
     }
 
-    private sealed class RoverConnection(Stream stream, NtripVersion version)
+    private sealed class RoverConnection(Stream stream, NtripVersion version, CancellationToken stoppingToken)
     {
         private readonly SemaphoreSlim _writeLock = new(1, 1);
+        private readonly CancellationTokenSource _lifetime =
+            CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
 
         public Guid Id { get; } = Guid.NewGuid();
+        public CancellationToken Lifetime => _lifetime.Token;
 
-        public async Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken ct)
+        public void Abort()
         {
-            await _writeLock.WaitAsync(ct);
             try
             {
-                await NtripResponseWriter.WriteDataChunkAsync(stream, payload, version, ct);
+                _lifetime.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        public async Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken baseToken)
+        {
+            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(baseToken, Lifetime);
+            sendCts.CancelAfter(RoverWriteTimeout);
+            await _writeLock.WaitAsync(sendCts.Token);
+            try
+            {
+                await NtripResponseWriter.WriteDataChunkAsync(stream, payload, version, sendCts.Token);
             }
             finally
             {
                 _writeLock.Release();
             }
         }
+
+        public void Dispose() => _lifetime.Dispose();
     }
 }
