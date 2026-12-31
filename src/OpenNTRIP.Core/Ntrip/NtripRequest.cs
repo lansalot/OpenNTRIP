@@ -31,6 +31,12 @@ public sealed record NtripRequest(
     public bool IsBasePush => Method is "POST" or "SOURCE";
 
     /// <summary>
+    /// HTTP <c>HEAD</c> request, sent by uptime monitors (e.g. UptimeRobot) and some web clients.
+    /// Never an NTRIP client; answered as plain HTTP with headers only and treated as informational.
+    /// </summary>
+    public bool IsHeadRequest => Method == "HEAD";
+
+    /// <summary>
     /// A regular web browser (not an NTRIP client) asking for a resource, e.g. a user typing
     /// <c>http://host:2101/</c> in the address bar. NTRIP clients never send <c>Accept: text/html</c>
     /// or a <c>Mozilla/</c> user agent, and an explicit <c>Ntrip-Version: Ntrip/2.0</c> header always

@@ -93,7 +93,7 @@ public static class NtripRequestParser
 
         return new NtripRequestReadOutcome(
             null,
-            "Header block is not a valid NTRIP request (expected 'GET /mount HTTP/1.x' or 'POST /mount HTTP/1.x').",
+            "Header block is not a valid NTRIP request (expected 'GET /mount HTTP/1.x', 'POST /mount HTTP/1.x' or 'HEAD / HTTP/1.x').",
             headerText);
     }
 
@@ -154,7 +154,7 @@ public static class NtripRequestParser
             }
 
             method = tokens[0].ToUpperInvariant();
-            if (method is not ("GET" or "POST"))
+            if (method is not ("GET" or "POST" or "HEAD"))
             {
                 return false;
             }

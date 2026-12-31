@@ -67,16 +67,23 @@ public static class NtripResponseWriter
     public static async Task WriteBrowserSourcetableAsync(Stream stream, string sourcetable, CancellationToken ct)
     {
         var body = Encoding.UTF8.GetBytes(sourcetable);
-        var head =
-            "HTTP/1.1 200 OK\r\n" +
-            "Content-Type: text/plain; charset=utf-8\r\n" +
-            $"Content-Length: {body.Length}\r\n" +
-            "Connection: close\r\n\r\n";
-
-        await WriteRawAsync(stream, head, ct);
+        await WriteRawAsync(stream, BuildBrowserSourcetableHead(body.Length), ct);
         await stream.WriteAsync(body, ct);
         await stream.FlushAsync(ct);
     }
+
+    /// <summary>
+    /// Headers-only answer to <c>HEAD /</c> (uptime monitors such as UptimeRobot): valid HTTP 200
+    /// with the sourcetable's Content-Length but no body.
+    /// </summary>
+    public static Task WriteBrowserSourcetableHeadAsync(Stream stream, string sourcetable, CancellationToken ct) =>
+        WriteRawAsync(stream, BuildBrowserSourcetableHead(Encoding.UTF8.GetByteCount(sourcetable)), ct);
+
+    private static string BuildBrowserSourcetableHead(int bodyLength) =>
+        "HTTP/1.1 200 OK\r\n" +
+        "Content-Type: text/plain; charset=utf-8\r\n" +
+        $"Content-Length: {bodyLength}\r\n" +
+        "Connection: close\r\n\r\n";
 
     /// <summary>HTTP 404 for browser requests to paths other than the sourcetable (e.g. <c>/favicon.ico</c>).</summary>
     public static Task WriteBrowserNotFoundAsync(Stream stream, CancellationToken ct) =>

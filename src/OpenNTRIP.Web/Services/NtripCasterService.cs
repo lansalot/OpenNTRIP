@@ -260,11 +260,41 @@ public sealed class NtripCasterService(
 
         var requestDescription = request.IsSourceRequest
             ? $"SOURCE {request.MountPoint} (NTRIP v1 base push)"
-            : $"{request.Method} {request.Path} ({request.HttpVersion}, NTRIP v{(int)request.Version})";
+            : request.IsHeadRequest
+                ? $"{request.Method} {request.Path} ({request.HttpVersion}, HTTP probe)"
+                : $"{request.Method} {request.Path} ({request.HttpVersion}, NTRIP v{(int)request.Version})";
         diagnostics.Add(new DiagnosticEntry(
             DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Info,
             $"{requestDescription}. {credentialsNote}",
             username, password, raw));
+
+        if (request.IsHeadRequest)
+        {
+            if (request.IsSourcetableRequest)
+            {
+                var table = await BuildSourcetableAsync(ct);
+                await NtripResponseWriter.WriteBrowserSourcetableHeadAsync(stream, table, ct);
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, remote, "Sourcetable", DiagnosticSeverity.Info,
+                    "Replied HTTP 200 OK (headers only) to HEAD / from an uptime monitor or web client.",
+                    username, password));
+            }
+            else
+            {
+                await NtripResponseWriter.WriteBrowserNotFoundAsync(stream, ct);
+                diagnostics.Add(new DiagnosticEntry(
+                    DateTimeOffset.UtcNow, remote, "Request", DiagnosticSeverity.Info,
+                    $"Replied HTTP 404 (headers only) to HEAD '{request.Path}'; HEAD probes only answer on '/'.",
+                    username, password));
+            }
+
+            if (remoteAddress is not null)
+            {
+                blocks.RecordSuccess(remoteAddress);
+            }
+
+            return;
+        }
 
         if (request.IsSourcetableRequest)
         {
