@@ -6,6 +6,7 @@ public enum DiagnosticSeverity
     Success,
     Warning,
     Error,
+    Blocked,
 }
 
 /// <summary>

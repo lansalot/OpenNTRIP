@@ -158,7 +158,7 @@ public sealed class NtripCasterService(
                 if (remoteAddress is not null && blocks.Match(remoteAddress) is { } blocked)
                 {
                     diagnostics.Add(new DiagnosticEntry(
-                        DateTimeOffset.UtcNow, remote, "Blocked", DiagnosticSeverity.Warning,
+                        DateTimeOffset.UtcNow, remote, "Blocked", DiagnosticSeverity.Blocked,
                         $"Dropped connection from blocked target '{blocked.Target}': {blocked.Reason}"));
                     return;
                 }
