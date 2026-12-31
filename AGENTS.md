@@ -56,4 +56,4 @@ NTRIP caster in .NET 10 (C#). Management UI is Blazor Server over HTTPS 443 (Let
 
 # Coding standard
 
-- At every checkpoint, commit to the current git branch with a descriptive message of what changed
+- At every checkpoint, commit to the current git branch with a descriptive message of what changed. Push to origin.
